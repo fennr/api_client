@@ -20,7 +20,7 @@ sources:
             to: "2024-12-31T23:59:59"
 ```
 
-Полный технический шаблон со всеми эндпоинтами — [`config.example.yaml`](config.example.yaml). Скопируйте его в `config.yaml`. Учётные данные Credinform можно вписать в YAML (`username`/`password`) или ввести в приложении: они сохранятся в системном хранилище (Keychain, Credential Manager или Secret Service), а если оно недоступно — только на текущую сессию. Описание API в формате TOML оставлено в [`config.example.toml`](config.example.toml).
+Полный технический шаблон со всеми эндпоинтами — [`config.example.yaml`](config.example.yaml). Скопируйте его в `config.yaml`. Учётные данные в конфиг не записываются: логин и пароль Credinform вводятся в приложении и сохраняются в системном хранилище (Keychain, Credential Manager или Secret Service), а если оно недоступно — только на текущую сессию.
 
 ## Интерфейс
 

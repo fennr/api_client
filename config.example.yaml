@@ -1,13 +1,6 @@
-# Технический конфиг API Client: именно этот файл читает приложение.
-# Полное описание API — в config.example.toml; эндпоинты здесь продублированы,
-# потому что текущая версия загружает их из YAML.
 sources:
   - name: Credinform
     base_url: https://restapi.credinform.ru/api
-    # Учётные данные Credinform: можно заполнить здесь или ввести в приложении.
-    # Реальные значения не коммитьте.
-    username: ""
-    password: ""
     endpoints:
       - name: Search Company
         url: /Search/SearchCompany

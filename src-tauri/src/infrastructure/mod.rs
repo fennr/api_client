@@ -32,13 +32,21 @@ impl fmt::Display for TransportError {
         match self {
             Self::Request(error) => write!(f, "request failed: {error}"),
             Self::Status { status, body } => {
+                const EXCERPT_LIMIT: usize = 512;
+
                 let body = body.trim();
 
                 if body.is_empty() {
-                    write!(f, "HTTP {status}")
-                } else {
-                    write!(f, "HTTP {status}: {body}")
+                    return write!(f, "HTTP {status}");
                 }
+
+                if body.chars().count() > EXCERPT_LIMIT {
+                    let excerpt: String = body.chars().take(EXCERPT_LIMIT).collect();
+
+                    return write!(f, "HTTP {status}: {excerpt}…");
+                }
+
+                write!(f, "HTTP {status}: {body}")
             }
             Self::Decode { url, source } => {
                 write!(f, "invalid JSON response from {url}: {source}")
@@ -254,6 +262,48 @@ mod tests {
             other => panic!("unexpected error: {other:?}"),
         }
         assert!(std::error::Error::source(&error).is_some());
+    }
+
+    #[tokio::test]
+    async fn error_body_is_truncated_to_a_short_excerpt() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("x".repeat(5000)))
+            .mount(&server)
+            .await;
+
+        let transport = HttpTransport::new();
+        let error = transport
+            .post_json_value(&server.uri(), &no_map(), &no_map(), &json!({}))
+            .await
+            .expect_err("server error must fail")
+            .to_string();
+
+        assert!(error.contains("500"), "unexpected error: {error}");
+        assert!(
+            error.chars().count() < 600,
+            "excerpt must stay short, got {} chars",
+            error.chars().count()
+        );
+        assert!(error.ends_with('…'), "truncated body must be marked");
+    }
+
+    #[tokio::test]
+    async fn empty_error_body_reports_only_the_status() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let transport = HttpTransport::new();
+        let error = transport
+            .post_json_value(&server.uri(), &no_map(), &no_map(), &json!({}))
+            .await
+            .expect_err("server error must fail")
+            .to_string();
+
+        assert_eq!(error, "HTTP 500 Internal Server Error");
     }
 
     #[tokio::test]

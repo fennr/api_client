@@ -30,6 +30,7 @@ pub struct Source {
     pub endpoints: Vec<ApiConfig>,
 }
 
+/// Корневой документ конфигурации: источники API и их эндпоинты.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Config {
     pub sources: Vec<Source>,
@@ -68,6 +69,7 @@ pub trait SecretStore: Send + Sync {
     fn available(&self) -> bool;
 }
 
+/// Логин и пароль источника для получения access-ключа.
 #[derive(Serialize, Deserialize)]
 pub struct AuthRequest {
     pub username: String,
@@ -98,6 +100,7 @@ impl std::fmt::Debug for AuthRequest {
     }
 }
 
+/// Ответ авторизации: access-ключ и сведения о подписке.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AuthResponse {
     #[serde(rename = "accessKey")]

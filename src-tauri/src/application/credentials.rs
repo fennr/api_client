@@ -28,6 +28,7 @@ pub struct SaveCredentialsResult {
     pub warning: Option<String>,
 }
 
+/// Найденные учётные данные и их источник.
 pub struct LoadedCredentials {
     pub credentials: Credentials,
     pub origin: CredentialOrigin,
@@ -55,6 +56,7 @@ impl CredentialManager {
         }
     }
 
+    /// Сведения об учётных данных для интерфейса: есть ли они и откуда взяты.
     pub fn status(&self, source: &Source) -> CredentialStatus {
         let resolution = self.resolve(source);
 
@@ -66,6 +68,7 @@ impl CredentialManager {
         }
     }
 
+    /// Ищет учётные данные в порядке: сессия, keychain, конфиг.
     pub fn resolve(&self, source: &Source) -> Resolution {
         let keyring_available = self.keyring.available();
         let mut warning = None;
@@ -165,6 +168,11 @@ impl CredentialManager {
         }
     }
 
+    /// Удаляет учётные данные источника из сессии и keychain.
+    ///
+    /// # Errors
+    ///
+    /// Возвращает ошибку, если очистить хранилище не удалось.
     pub fn clear(&self, source: &str) -> Result<(), String> {
         self.session.clear(source)?;
 

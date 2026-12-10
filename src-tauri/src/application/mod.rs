@@ -13,16 +13,24 @@ pub use credentials::{CredentialManager, CredentialStatus, SaveCredentialsResult
 
 const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 
+/// Источник access-ключа для запросов, которым нужна авторизация.
+///
+/// # Errors
+///
+/// `fetch_access_key` возвращает ошибку, если ключ получить не удалось; причина
+/// уже содержит текст, пригодный для показа пользователю.
 // `#[async_trait]` добавляет `must_use` к уже `must_use`-типу Result.
 #[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait Authorizer: Send + Sync {
+    /// Возвращает ключ для заголовка `accessKey` или `None`, если источник без авторизации.
     async fn fetch_access_key(&self) -> Result<Option<String>, String>;
 
     /// Забывает текущий ключ, чтобы следующий запрос получил новый.
     fn invalidate(&self) {}
 }
 
+/// Источник без авторизации: ключ не нужен.
 pub struct NoAuth;
 
 #[async_trait]
@@ -105,6 +113,7 @@ impl AccessKeyCache {
         );
     }
 
+    /// Забывает все ключи: следующий запрос пройдёт авторизацию заново.
     pub fn clear(&self) {
         self.entries().clear();
     }
@@ -115,6 +124,7 @@ impl AccessKeyCache {
     }
 }
 
+/// Авторизация Credinform: получает access-ключ по логину и паролю и кэширует его.
 pub struct CredinformAuth {
     http: HttpTransport,
     base_url: String,
@@ -124,6 +134,7 @@ pub struct CredinformAuth {
 }
 
 impl CredinformAuth {
+    /// Собирает авторизатор для источника с базовым адресом и учётными данными.
     pub fn new(
         http: HttpTransport,
         base_url: String,
@@ -187,6 +198,7 @@ impl Authorizer for CredinformAuth {
     }
 }
 
+/// Выполняет запрос к источнику, добавляя access-ключ, если он нужен.
 pub struct ApiService<A: Authorizer> {
     http: HttpTransport,
     authorizer: A,
@@ -197,6 +209,14 @@ impl<A: Authorizer> ApiService<A> {
         Self { http, authorizer }
     }
 
+    /// Выполняет запрос и возвращает тело ответа как текст.
+    ///
+    /// Ответ на 401 повторяется один раз с обновлённым ключом.
+    ///
+    /// # Errors
+    ///
+    /// Возвращает ошибку авторизации, сетевого сбоя, не-2xx статуса или разбора
+    /// тела; текст ошибки пригоден для показа пользователю.
     pub async fn execute(&self, mut api: ApiConfig) -> Result<String, String> {
         let mut retried = false;
 

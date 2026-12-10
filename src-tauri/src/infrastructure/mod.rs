@@ -72,6 +72,7 @@ impl std::error::Error for TransportError {
     }
 }
 
+/// HTTP-транспорт приложения с общими таймаутами.
 #[derive(Clone, Debug)]
 pub struct HttpTransport {
     client: HttpClient,
@@ -90,6 +91,7 @@ impl Default for HttpTransport {
 }
 
 impl HttpTransport {
+    /// Клиент с таймаутом соединения и общим таймаутом запроса.
     pub fn new() -> Self {
         Self::default()
     }
@@ -112,6 +114,13 @@ impl HttpTransport {
         request
     }
 
+    /// Отправляет POST с JSON-телом и возвращает тело ответа как текст.
+    ///
+    /// `null` в теле означает запрос без тела.
+    ///
+    /// # Errors
+    ///
+    /// Возвращает ошибку транспорта, не-2xx статуса или чтения тела.
     pub async fn post_json_value(
         &self,
         url: &str,
@@ -128,6 +137,12 @@ impl HttpTransport {
         self.send(request).await
     }
 
+    /// Отправляет POST с JSON-телом и разбирает ответ в `TRes`.
+    ///
+    /// # Errors
+    ///
+    /// Возвращает ошибку транспорта, не-2xx статуса или разбора тела; для ошибки
+    /// разбора в сообщении указан адрес запроса.
     pub async fn post_json<TReq, TRes>(
         &self,
         url: &str,

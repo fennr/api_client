@@ -3,7 +3,7 @@
 #![allow(clippy::used_underscore_binding)]
 
 use crate::application::{
-    load_config, AccessKeyCache, ApiService, CredentialManager, CredentialStatus, CredinformAuth,
+    AccessKeyCache, ApiService, ConfigCache, CredentialManager, CredentialStatus, CredinformAuth,
     NoAuth, SaveCredentialsResult,
 };
 use crate::domain::{ApiConfig, Config, Credentials, Source};
@@ -16,6 +16,7 @@ use tauri::Manager;
 /// Состояние приложения: менеджер учётных данных и кэш access-ключей.
 pub struct AppState {
     http: HttpTransport,
+    config: Arc<ConfigCache>,
     credentials: Arc<CredentialManager>,
     access_keys: Arc<AccessKeyCache>,
 }
@@ -24,6 +25,7 @@ impl AppState {
     fn new() -> Self {
         Self {
             http: HttpTransport::new(),
+            config: Arc::new(ConfigCache::new()),
             credentials: Arc::new(CredentialManager::new(Arc::new(KeyringStore::new()))),
             access_keys: Arc::new(AccessKeyCache::default()),
         }
@@ -76,11 +78,15 @@ fn config_candidates(app: &tauri::AppHandle) -> Vec<PathBuf> {
     candidates
 }
 
-/// Читает и разбирает конфиг на блокирующем пуле.
-async fn load_config_in_background(app: tauri::AppHandle) -> Result<Config, String> {
+/// Отдаёт конфиг из кэша или с диска, не занимая воркер асинхронного рантайма.
+async fn load_config_in_background(
+    app: tauri::AppHandle,
+    state: &AppState,
+) -> Result<Arc<Config>, String> {
     let candidates = config_candidates(&app);
+    let cache = state.config.clone();
 
-    tauri::async_runtime::spawn_blocking(move || load_config(&candidates))
+    tauri::async_runtime::spawn_blocking(move || cache.load(&candidates))
         .await
         .map_err(|error| format!("config task failed: {error}"))?
 }
@@ -91,8 +97,13 @@ async fn load_config_in_background(app: tauri::AppHandle) -> Result<Config, Stri
 ///
 /// Возвращает ошибку, если файл не найден, не читается или не разбирается.
 #[tauri::command]
-async fn read_config(app: tauri::AppHandle) -> Result<Config, String> {
-    load_config_in_background(app).await
+async fn read_config(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Config, String> {
+    let config = load_config_in_background(app, state.inner()).await?;
+
+    Ok((*config).clone())
 }
 
 #[tauri::command]
@@ -101,7 +112,7 @@ async fn get_credential_status(
     state: tauri::State<'_, AppState>,
     source: String,
 ) -> Result<CredentialStatus, String> {
-    let config = read_config(app).await?;
+    let config = load_config_in_background(app, state.inner()).await?;
     let source_config = find_source(&config, &source)?.clone();
     let credentials = state.credentials.clone();
 
@@ -162,7 +173,7 @@ async fn make_credinform_request(
     source: String,
     api: ApiConfig,
 ) -> Result<String, String> {
-    let config = read_config(app).await?;
+    let config = load_config_in_background(app, state.inner()).await?;
     let source_config = find_source(&config, &source)?.clone();
     let manager = state.credentials.clone();
     let resolve_target = source_config.clone();
@@ -207,7 +218,7 @@ async fn make_request(
     source: String,
     api: ApiConfig,
 ) -> Result<String, String> {
-    let config = read_config(app).await?;
+    let config = load_config_in_background(app, state.inner()).await?;
     let source_config = find_source(&config, &source)?;
     let service = ApiService::new(state.http.clone(), NoAuth);
 

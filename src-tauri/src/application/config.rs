@@ -1,33 +1,92 @@
-//! Поиск и разбор файла конфигурации.
+//! Поиск, разбор и кэширование файла конфигурации.
 
 use crate::domain::Config;
 use log::info;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
-/// Ищет первый существующий кандидат и разбирает его как YAML.
-///
-/// # Errors
-///
-/// Возвращает ошибку, если ни один кандидат не существует, файл не читается
-/// или не разбирается; в сообщении указан путь либо список проверенных путей.
-pub fn load_config(candidates: &[PathBuf]) -> Result<Config, String> {
-    let path = candidates
-        .iter()
-        .find(|path| path.exists())
-        .ok_or_else(|| {
+/// Отпечаток файла: время изменения и размер.
+type Fingerprint = (Option<SystemTime>, u64);
+
+/// Последний разобранный конфиг вместе с отпечатком его файла.
+struct CachedConfig {
+    path: PathBuf,
+    fingerprint: Fingerprint,
+    config: Arc<Config>,
+}
+
+/// Кэш конфига: файл перечитывается только когда изменился на диске.
+#[derive(Default)]
+pub struct ConfigCache {
+    cached: Mutex<Option<CachedConfig>>,
+}
+
+impl ConfigCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Отдаёт конфиг из первого существующего кандидата.
+    ///
+    /// # Errors
+    ///
+    /// Возвращает ошибку, если ни один кандидат не существует, файл не читается
+    /// или не разбирается; в сообщении указан путь либо список проверенных путей.
+    pub fn load(&self, candidates: &[PathBuf]) -> Result<Arc<Config>, String> {
+        let path = find_existing(candidates)?;
+        let fingerprint = fingerprint(path);
+
+        if let Ok(cached) = self.cached.lock() {
+            if let Some(cached) = cached.as_ref() {
+                if cached.path == path && cached.fingerprint == fingerprint {
+                    return Ok(Arc::clone(&cached.config));
+                }
+            }
+        }
+
+        let config = Arc::new(parse_config_file(path)?);
+
+        if let Ok(mut cached) = self.cached.lock() {
+            *cached = Some(CachedConfig {
+                path: path.to_path_buf(),
+                fingerprint,
+                config: Arc::clone(&config),
+            });
+        }
+
+        Ok(config)
+    }
+}
+
+/// Возвращает первый существующий кандидат в порядке приоритета.
+fn find_existing(candidates: &[PathBuf]) -> Result<&Path, String> {
+    candidates.iter().find(|path| path.exists()).map_or_else(
+        || {
             let checked = candidates
                 .iter()
                 .map(|candidate| candidate.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
 
-            format!("config.yaml not found; checked: {checked}")
-        })?;
+            Err(format!("config.yaml not found; checked: {checked}"))
+        },
+        |path| Ok(path.as_path()),
+    )
+}
 
+fn fingerprint(path: &Path) -> Fingerprint {
+    fs::metadata(path).map_or((None, 0), |metadata| {
+        (metadata.modified().ok(), metadata.len())
+    })
+}
+
+fn parse_config_file(path: &Path) -> Result<Config, String> {
     info!("Loading config from {}", path.display());
 
     let content =
-        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
 
     serde_yaml_ng::from_str(&content).map_err(|error| format!("{}: {error}", path.display()))
 }
@@ -36,7 +95,6 @@ pub fn load_config(candidates: &[PathBuf]) -> Result<Config, String> {
 mod tests {
     use super::*;
     use std::fs;
-    use std::path::Path;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("api-client-{}-{name}", std::process::id()));
@@ -64,7 +122,9 @@ mod tests {
         let first = write_config(&dir, "first.yaml", "First");
         let second = write_config(&dir, "second.yaml", "Second");
 
-        let config = load_config(&[missing, first, second]).expect("config loads");
+        let config = ConfigCache::new()
+            .load(&[missing, first, second])
+            .expect("config loads");
 
         assert_eq!(config.sources[0].name, "First");
     }
@@ -74,8 +134,9 @@ mod tests {
         let dir = temp_dir("missing");
         let missing = dir.join("config.yaml");
 
-        let error =
-            load_config(std::slice::from_ref(&missing)).expect_err("missing config must fail");
+        let error = ConfigCache::new()
+            .load(std::slice::from_ref(&missing))
+            .expect_err("missing config must fail");
 
         assert!(error.contains("not found"), "unexpected error: {error}");
         assert!(
@@ -90,11 +151,46 @@ mod tests {
         let path = dir.join("broken.yaml");
         fs::write(&path, "sources: [").expect("write broken config");
 
-        let error = load_config(std::slice::from_ref(&path)).expect_err("broken yaml must fail");
+        let error = ConfigCache::new()
+            .load(std::slice::from_ref(&path))
+            .expect_err("broken yaml must fail");
 
         assert!(
             error.contains(&path.display().to_string()),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn unchanged_file_is_not_parsed_again() {
+        let dir = temp_dir("cache-hit");
+        let path = write_config(&dir, "config.yaml", "First");
+        let cache = ConfigCache::new();
+
+        let first = cache.load(std::slice::from_ref(&path)).expect("first load");
+        let second = cache
+            .load(std::slice::from_ref(&path))
+            .expect("second load");
+
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "unchanged file must be reused, not parsed again"
+        );
+    }
+
+    #[test]
+    fn changed_file_is_parsed_again() {
+        let dir = temp_dir("cache-miss");
+        let path = write_config(&dir, "config.yaml", "First");
+        let cache = ConfigCache::new();
+
+        let first = cache.load(std::slice::from_ref(&path)).expect("first load");
+        let rewritten = write_config(&dir, "config.yaml", "Second-Source-With-Longer-Name");
+        let second = cache
+            .load(std::slice::from_ref(&rewritten))
+            .expect("second load");
+
+        assert_eq!(first.sources[0].name, "First");
+        assert_eq!(second.sources[0].name, "Second-Source-With-Longer-Name");
     }
 }

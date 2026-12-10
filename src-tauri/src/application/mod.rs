@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 mod config;
 mod credentials;
 
-pub use config::load_config;
+pub use config::ConfigCache;
 pub use credentials::{CredentialManager, CredentialStatus, SaveCredentialsResult};
 
 const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);

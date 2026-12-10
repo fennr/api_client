@@ -227,10 +227,9 @@ async fn make_request(
 
 /// Приводит путь эндпоинта к полному адресу источника.
 fn absolute_api(source: &Source, api: ApiConfig) -> ApiConfig {
-    let mut full_api = api;
-    full_api.url = format!("{}{}", source.base_url, full_api.url);
+    let url = api.absolute_url(&source.base_url);
 
-    full_api
+    ApiConfig { url, ..api }
 }
 
 fn find_source<'a>(config: &'a Config, name: &str) -> Result<&'a Source, String> {

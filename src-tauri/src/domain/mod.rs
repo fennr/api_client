@@ -35,6 +35,22 @@ pub struct Config {
     pub sources: Vec<Source>,
 }
 
+impl ApiConfig {
+    /// Полный адрес запроса для базового адреса источника.
+    ///
+    /// Слэши на стыке не удваиваются, пустой путь даёт сам базовый адрес.
+    pub fn absolute_url(&self, base_url: &str) -> String {
+        let base = base_url.trim_end_matches('/');
+        let path = self.url.trim_start_matches('/');
+
+        if path.is_empty() {
+            return base.to_string();
+        }
+
+        format!("{base}/{path}")
+    }
+}
+
 /// Пара логин/пароль для авторизации у источника.
 ///
 /// Намеренно не реализует `Debug`: секрет не должен попадать в логи.
@@ -133,6 +149,55 @@ mod tests {
         assert!(!json.contains("secret-user"));
         assert!(!json.contains("secret-password"));
         assert!(!json.contains("username"));
+    }
+
+    fn api_with_url(url: &str) -> ApiConfig {
+        ApiConfig {
+            name: "Test".to_string(),
+            url: url.to_string(),
+            headers: HashMap::new(),
+            params: HashMap::new(),
+            body: serde_json::Value::Null,
+        }
+    }
+
+    #[test]
+    fn absolute_url_joins_base_and_path_without_double_slash() {
+        let api = api_with_url("/Search/SearchCompany");
+        let expected = "https://restapi.credinform.ru/api/Search/SearchCompany";
+
+        assert_eq!(
+            api.absolute_url("https://restapi.credinform.ru/api"),
+            expected
+        );
+        assert_eq!(
+            api.absolute_url("https://restapi.credinform.ru/api/"),
+            expected
+        );
+        assert_eq!(
+            api.absolute_url("https://restapi.credinform.ru/api//"),
+            expected
+        );
+    }
+
+    #[test]
+    fn absolute_url_accepts_a_path_without_the_leading_slash() {
+        let api = api_with_url("Search/SearchCompany");
+
+        assert_eq!(
+            api.absolute_url("https://restapi.credinform.ru/api"),
+            "https://restapi.credinform.ru/api/Search/SearchCompany"
+        );
+    }
+
+    #[test]
+    fn absolute_url_keeps_the_base_address_for_an_empty_path() {
+        let api = api_with_url("");
+
+        assert_eq!(
+            api.absolute_url("https://restapi.credinform.ru/api/"),
+            "https://restapi.credinform.ru/api"
+        );
     }
 
     #[test]

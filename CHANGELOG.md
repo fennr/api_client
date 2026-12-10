@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0](https://github.com/fennr/api_client/compare/v0.1.3...v0.2.0) (2026-12-10)
+
+### Features
+
+* compact UI and system keychain credentials ([b87e995](https://github.com/fennr/api_client/commit/b87e995d546059478783fa0ebd00c417dd6c2552))
+
 ## [0.1.3](https://github.com/fennr/api_client/compare/0.1.1...v0.1.3) (2025-08-09)
 
 ### Bug Fixes

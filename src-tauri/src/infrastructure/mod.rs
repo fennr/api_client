@@ -47,6 +47,13 @@ impl fmt::Display for TransportError {
     }
 }
 
+impl TransportError {
+    /// Сервер отклонил запрос из-за авторизации, а не из-за самого запроса.
+    pub fn is_unauthorized(&self) -> bool {
+        matches!(self, Self::Status { status, .. } if *status == reqwest::StatusCode::UNAUTHORIZED)
+    }
+}
+
 impl std::error::Error for TransportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {

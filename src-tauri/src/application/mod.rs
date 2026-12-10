@@ -16,6 +16,9 @@ const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 #[async_trait]
 pub trait Authorizer: Send + Sync {
     async fn fetch_access_key(&self) -> Result<Option<String>, String>;
+
+    /// Забывает текущий ключ, чтобы следующий запрос получил новый.
+    fn invalidate(&self) {}
 }
 
 pub struct NoAuth;
@@ -39,6 +42,12 @@ struct CachedAccessKey {
 }
 
 impl AccessKeyCache {
+    fn remove(&self, key: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.remove(key);
+        }
+    }
+
     fn get(&self, key: &str) -> Option<String> {
         let Ok(mut entries) = self.entries.lock() else {
             return None;
@@ -135,6 +144,10 @@ impl Authorizer for CredinformAuth {
         self.cache.insert(cache_key, data.access_key.clone());
         Ok(Some(data.access_key))
     }
+
+    fn invalidate(&self) {
+        self.cache.remove(&self.cache_key());
+    }
 }
 
 pub struct ApiService<A: Authorizer> {
@@ -148,14 +161,29 @@ impl<A: Authorizer> ApiService<A> {
     }
 
     pub async fn execute(&self, mut api: ApiConfig) -> Result<String, String> {
-        if let Some(key) = self.authorizer.fetch_access_key().await? {
-            api.headers.insert("accessKey".to_string(), key);
-        }
+        let mut retried = false;
 
-        self.http
-            .post_json_value(&api.url, &api.headers, &api.params, &api.body)
-            .await
-            .map_err(|error| error.to_string())
+        loop {
+            // Ключ приходит от авторизатора, а не из конфига: старый не должен пережить повтор.
+            api.headers.remove("accessKey");
+            if let Some(key) = self.authorizer.fetch_access_key().await? {
+                api.headers.insert("accessKey".to_string(), key);
+            }
+
+            let outcome = self
+                .http
+                .post_json_value(&api.url, &api.headers, &api.params, &api.body)
+                .await;
+
+            match outcome {
+                // Сервер мог отозвать ключ раньше нашего TTL: обновляем и повторяем один раз.
+                Err(error) if !retried && error.is_unauthorized() => {
+                    retried = true;
+                    self.authorizer.invalidate();
+                }
+                result => return result.map_err(|error| error.to_string()),
+            }
+        }
     }
 }
 
@@ -163,6 +191,7 @@ impl<A: Authorizer> ApiService<A> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -172,6 +201,45 @@ mod tests {
     impl Authorizer for StaticAuth {
         async fn fetch_access_key(&self) -> Result<Option<String>, String> {
             Ok(Some("secret-key".to_string()))
+        }
+    }
+
+    /// Авторизатор, который отдаёт протухший ключ до первого сброса.
+    struct RotatingAuth {
+        key: Mutex<String>,
+        invalidations: Arc<AtomicUsize>,
+    }
+
+    impl RotatingAuth {
+        fn new() -> Self {
+            Self {
+                key: Mutex::new("stale-key".to_string()),
+                invalidations: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Authorizer for RotatingAuth {
+        async fn fetch_access_key(&self) -> Result<Option<String>, String> {
+            let key = self.key.lock().expect("not poisoned").clone();
+
+            Ok(Some(key))
+        }
+
+        fn invalidate(&self) {
+            self.invalidations.fetch_add(1, Ordering::SeqCst);
+            *self.key.lock().expect("not poisoned") = "fresh-key".to_string();
+        }
+    }
+
+    fn test_api(url: &str) -> ApiConfig {
+        ApiConfig {
+            name: "Test".to_string(),
+            url: url.to_string(),
+            headers: HashMap::new(),
+            params: HashMap::new(),
+            body: json!({}),
         }
     }
 
@@ -197,17 +265,78 @@ mod tests {
             .await;
 
         let service = ApiService::new(HttpTransport::new(), StaticAuth);
-        let api = ApiConfig {
-            name: "Test".to_string(),
-            url: server.uri(),
-            headers: HashMap::new(),
-            params: HashMap::new(),
-            body: json!({}),
-        };
 
-        let result = service.execute(api).await;
+        let result = service.execute(test_api(&server.uri())).await;
 
         assert_eq!(result.expect("request succeeds"), "ok");
+    }
+
+    #[tokio::test]
+    async fn expired_access_key_is_refreshed_after_unauthorized() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(header("accessKey", "stale-key"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(header("accessKey", "fresh-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let auth = RotatingAuth::new();
+        let invalidations = auth.invalidations.clone();
+        let service = ApiService::new(HttpTransport::new(), auth);
+
+        let result = service.execute(test_api(&server.uri())).await;
+
+        assert_eq!(result.expect("retry succeeds"), "ok");
+        assert_eq!(invalidations.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn repeated_unauthorized_stops_after_one_retry() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let auth = RotatingAuth::new();
+        let invalidations = auth.invalidations.clone();
+        let service = ApiService::new(HttpTransport::new(), auth);
+
+        let error = service
+            .execute(test_api(&server.uri()))
+            .await
+            .expect_err("перебор повторов должен вернуть ошибку");
+
+        assert!(error.contains("401"), "unexpected error: {error}");
+        assert_eq!(invalidations.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn server_error_is_not_retried() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let auth = RotatingAuth::new();
+        let invalidations = auth.invalidations.clone();
+        let service = ApiService::new(HttpTransport::new(), auth);
+
+        service
+            .execute(test_api(&server.uri()))
+            .await
+            .expect_err("500 must fail");
+        assert_eq!(invalidations.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

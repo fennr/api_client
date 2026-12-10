@@ -5,10 +5,10 @@ const SERVICE: &str = "com.api-client.app";
 
 /// Системное хранилище секретов: Keychain, Credential Manager или Secret Service.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct KeyringStore;
+pub(crate) struct KeyringStore;
 
 impl KeyringStore {
-    pub fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self
     }
 

@@ -19,12 +19,12 @@ struct CachedConfig {
 
 /// Кэш конфига: файл перечитывается только когда изменился на диске.
 #[derive(Default)]
-pub struct ConfigCache {
+pub(crate) struct ConfigCache {
     cached: Mutex<Option<CachedConfig>>,
 }
 
 impl ConfigCache {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -34,7 +34,7 @@ impl ConfigCache {
     ///
     /// Возвращает ошибку, если ни один кандидат не существует, файл не читается
     /// или не разбирается; в сообщении указан путь либо список проверенных путей.
-    pub fn load(&self, candidates: &[PathBuf]) -> Result<Arc<Config>, String> {
+    pub(crate) fn load(&self, candidates: &[PathBuf]) -> Result<Arc<Config>, String> {
         let path = find_existing(candidates)?;
         let fingerprint = fingerprint(path);
 
@@ -93,6 +93,8 @@ fn parse_config_file(path: &Path) -> Result<Config, String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::*;
     use std::fs;
 

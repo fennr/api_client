@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tauri::Manager;
 
 /// Состояние приложения: менеджер учётных данных и кэш access-ключей.
-pub struct AppState {
+pub(crate) struct AppState {
     http: HttpTransport,
     config: Arc<ConfigCache>,
     credentials: Arc<CredentialManager>,
@@ -246,6 +246,12 @@ fn find_source<'a>(config: &'a Config, name: &str) -> Result<&'a Source, String>
 ///
 /// Паникует, если не удаётся инициализировать runtime Tauri.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+// `generate_context!` собирает вложенные замыкания, которые не помещаются
+// в порог nursery-lint'а; это сгенерированный код, а не ручной кадр стека.
+#[allow(clippy::large_stack_frames)]
+// Отказ инициализации Tauri оставляет приложение без окна: падение здесь —
+// единственный осмысленный исход, оно описано в `# Panics`.
+#[allow(clippy::expect_used)]
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::new())

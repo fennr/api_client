@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 mod config;
 mod credentials;
 
-pub use config::ConfigCache;
-pub use credentials::{CredentialManager, CredentialStatus, SaveCredentialsResult};
+pub(crate) use config::ConfigCache;
+pub(crate) use credentials::{CredentialManager, CredentialStatus, SaveCredentialsResult};
 
 const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 
@@ -22,7 +22,7 @@ const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 // `#[async_trait]` добавляет `must_use` к уже `must_use`-типу Result.
 #[allow(clippy::double_must_use)]
 #[async_trait]
-pub trait Authorizer: Send + Sync {
+pub(crate) trait Authorizer: Send + Sync {
     /// Возвращает ключ для заголовка `accessKey` или `None`, если источник без авторизации.
     async fn fetch_access_key(&self) -> Result<Option<String>, String>;
 
@@ -31,7 +31,7 @@ pub trait Authorizer: Send + Sync {
 }
 
 /// Источник без авторизации: ключ не нужен.
-pub struct NoAuth;
+pub(crate) struct NoAuth;
 
 #[async_trait]
 impl Authorizer for NoAuth {
@@ -41,7 +41,7 @@ impl Authorizer for NoAuth {
 }
 
 /// Кэш access-ключей, чтобы не вызывать `GetAccessKey` на каждый запрос.
-pub struct AccessKeyCache {
+pub(crate) struct AccessKeyCache {
     entries: Mutex<HashMap<String, CachedAccessKey>>,
     fetch_lock: tokio::sync::Mutex<()>,
     ttl: Duration,
@@ -60,7 +60,7 @@ impl Default for AccessKeyCache {
 
 impl AccessKeyCache {
     /// Кэш с заданным сроком жизни ключа.
-    pub fn with_ttl(ttl: Duration) -> Self {
+    pub(crate) fn with_ttl(ttl: Duration) -> Self {
         Self {
             entries: Mutex::new(HashMap::new()),
             fetch_lock: tokio::sync::Mutex::new(()),
@@ -114,7 +114,7 @@ impl AccessKeyCache {
     }
 
     /// Забывает все ключи: следующий запрос пройдёт авторизацию заново.
-    pub fn clear(&self) {
+    pub(crate) fn clear(&self) {
         self.entries().clear();
     }
 
@@ -125,7 +125,7 @@ impl AccessKeyCache {
 }
 
 /// Авторизация Credinform: получает access-ключ по логину и паролю и кэширует его.
-pub struct CredinformAuth {
+pub(crate) struct CredinformAuth {
     http: HttpTransport,
     base_url: String,
     username: String,
@@ -135,7 +135,7 @@ pub struct CredinformAuth {
 
 impl CredinformAuth {
     /// Собирает авторизатор для источника с базовым адресом и учётными данными.
-    pub fn new(
+    pub(crate) const fn new(
         http: HttpTransport,
         base_url: String,
         username: String,
@@ -199,13 +199,13 @@ impl Authorizer for CredinformAuth {
 }
 
 /// Выполняет запрос к источнику, добавляя access-ключ, если он нужен.
-pub struct ApiService<A: Authorizer> {
+pub(crate) struct ApiService<A: Authorizer> {
     http: HttpTransport,
     authorizer: A,
 }
 
 impl<A: Authorizer> ApiService<A> {
-    pub fn new(http: HttpTransport, authorizer: A) -> Self {
+    pub(crate) const fn new(http: HttpTransport, authorizer: A) -> Self {
         Self { http, authorizer }
     }
 
@@ -217,7 +217,7 @@ impl<A: Authorizer> ApiService<A> {
     ///
     /// Возвращает ошибку авторизации, сетевого сбоя, не-2xx статуса или разбора
     /// тела; текст ошибки пригоден для показа пользователю.
-    pub async fn execute(&self, mut api: ApiConfig) -> Result<String, String> {
+    pub(crate) async fn execute(&self, mut api: ApiConfig) -> Result<String, String> {
         let mut retried = false;
 
         loop {
@@ -246,6 +246,8 @@ impl<A: Authorizer> ApiService<A> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::*;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};

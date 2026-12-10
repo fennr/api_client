@@ -8,11 +8,11 @@ use std::time::Duration;
 
 mod keyring_store;
 
-pub use keyring_store::KeyringStore;
+pub(crate) use keyring_store::KeyringStore;
 
 /// Причина, по которой запрос не вернул тело ответа.
 #[derive(Debug)]
-pub enum TransportError {
+pub(crate) enum TransportError {
     /// Сбой транспорта: соединение, DNS, таймаут.
     Request(reqwest::Error),
     /// Сервер ответил статусом вне диапазона 2xx; тело сохранено для отчёта.
@@ -57,7 +57,7 @@ impl fmt::Display for TransportError {
 
 impl TransportError {
     /// Сервер отклонил запрос из-за авторизации, а не из-за самого запроса.
-    pub fn is_unauthorized(&self) -> bool {
+    pub(crate) fn is_unauthorized(&self) -> bool {
         matches!(self, Self::Status { status, .. } if *status == reqwest::StatusCode::UNAUTHORIZED)
     }
 }
@@ -74,11 +74,13 @@ impl std::error::Error for TransportError {
 
 /// HTTP-транспорт приложения с общими таймаутами.
 #[derive(Clone, Debug)]
-pub struct HttpTransport {
+pub(crate) struct HttpTransport {
     client: HttpClient,
 }
 
 impl Default for HttpTransport {
+    // Сборка клиента с фиксированными таймаутами не может завершиться ошибкой.
+    #[allow(clippy::expect_used)]
     fn default() -> Self {
         let client = HttpClient::builder()
             .connect_timeout(Duration::from_secs(10))
@@ -92,7 +94,7 @@ impl Default for HttpTransport {
 
 impl HttpTransport {
     /// Клиент с таймаутом соединения и общим таймаутом запроса.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -121,7 +123,7 @@ impl HttpTransport {
     /// # Errors
     ///
     /// Возвращает ошибку транспорта, не-2xx статуса или чтения тела.
-    pub async fn post_json_value(
+    pub(crate) async fn post_json_value(
         &self,
         url: &str,
         headers: &HashMap<String, String>,
@@ -143,7 +145,7 @@ impl HttpTransport {
     ///
     /// Возвращает ошибку транспорта, не-2xx статуса или разбора тела; для ошибки
     /// разбора в сообщении указан адрес запроса.
-    pub async fn post_json<TReq, TRes>(
+    pub(crate) async fn post_json<TReq, TRes>(
         &self,
         url: &str,
         headers: &HashMap<String, String>,
@@ -151,7 +153,7 @@ impl HttpTransport {
         body: &TReq,
     ) -> Result<TRes, TransportError>
     where
-        TReq: Serialize + ?Sized,
+        TReq: Serialize + Sync + ?Sized,
         TRes: DeserializeOwned,
     {
         let request = self.request(url, headers, params).json(body);
@@ -182,6 +184,8 @@ impl HttpTransport {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::*;
     use serde_json::json;
     use wiremock::matchers::{method, path};
@@ -268,7 +272,7 @@ mod tests {
 
         let transport = HttpTransport::new();
         let error = transport
-            .post_json::<_, serde_json::Value>(&server.uri(), &no_map(), &no_map(), &json!({}))
+            .post_json::<_, Value>(&server.uri(), &no_map(), &no_map(), &json!({}))
             .await
             .expect_err("non-JSON body must fail");
 

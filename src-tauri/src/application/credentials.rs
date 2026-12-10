@@ -1,12 +1,12 @@
 use crate::domain::{Credentials, SecretStore, Source};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Откуда взяты учётные данные.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum CredentialOrigin {
+pub(crate) enum CredentialOrigin {
     Keyring,
     Session,
     Config,
@@ -14,42 +14,42 @@ pub enum CredentialOrigin {
 
 /// Состояние учётных данных, безопасное для передачи во фронтенд.
 #[derive(Debug, Serialize)]
-pub struct CredentialStatus {
-    pub available: bool,
-    pub origin: Option<CredentialOrigin>,
-    pub keyring_available: bool,
-    pub warning: Option<String>,
+pub(crate) struct CredentialStatus {
+    pub(crate) available: bool,
+    pub(crate) origin: Option<CredentialOrigin>,
+    pub(crate) keyring_available: bool,
+    pub(crate) warning: Option<String>,
 }
 
 /// Результат сохранения: постоянно или только на текущую сессию.
 #[derive(Debug, Serialize)]
-pub struct SaveCredentialsResult {
-    pub persistent: bool,
-    pub warning: Option<String>,
+pub(crate) struct SaveCredentialsResult {
+    pub(crate) persistent: bool,
+    pub(crate) warning: Option<String>,
 }
 
 /// Найденные учётные данные и их источник.
-pub struct LoadedCredentials {
-    pub credentials: Credentials,
-    pub origin: CredentialOrigin,
+pub(crate) struct LoadedCredentials {
+    pub(crate) credentials: Credentials,
+    pub(crate) origin: CredentialOrigin,
 }
 
 /// Результат поиска учётных данных: сами данные для запроса и сведения
 /// для статуса. Секреты наружу не сериализуются.
-pub struct Resolution {
-    pub credentials: Option<LoadedCredentials>,
-    pub keyring_available: bool,
-    pub warning: Option<String>,
+pub(crate) struct Resolution {
+    pub(crate) credentials: Option<LoadedCredentials>,
+    pub(crate) keyring_available: bool,
+    pub(crate) warning: Option<String>,
 }
 
 /// Разрешает учётные данные в порядке: сессия → системный keychain → YAML.
-pub struct CredentialManager {
+pub(crate) struct CredentialManager {
     keyring: Arc<dyn SecretStore>,
     session: SessionStore,
 }
 
 impl CredentialManager {
-    pub fn new(keyring: Arc<dyn SecretStore>) -> Self {
+    pub(crate) fn new(keyring: Arc<dyn SecretStore>) -> Self {
         Self {
             keyring,
             session: SessionStore::default(),
@@ -57,7 +57,7 @@ impl CredentialManager {
     }
 
     /// Сведения об учётных данных для интерфейса: есть ли они и откуда взяты.
-    pub fn status(&self, source: &Source) -> CredentialStatus {
+    pub(crate) fn status(&self, source: &Source) -> CredentialStatus {
         let resolution = self.resolve(source);
 
         CredentialStatus {
@@ -69,7 +69,7 @@ impl CredentialManager {
     }
 
     /// Ищет учётные данные в порядке: сессия, keychain, конфиг.
-    pub fn resolve(&self, source: &Source) -> Resolution {
+    pub(crate) fn resolve(&self, source: &Source) -> Resolution {
         let keyring_available = self.keyring.available();
         let mut warning = None;
 
@@ -133,7 +133,7 @@ impl CredentialManager {
     ///
     /// Сохранение без запоминания не удаляет ранее сохранённый пароль: отказ от
     /// чекбокса означает «не запоминать этот», а не «забыть прежний».
-    pub fn save(
+    pub(crate) fn save(
         &self,
         source: &str,
         credentials: &Credentials,
@@ -173,7 +173,7 @@ impl CredentialManager {
     /// # Errors
     ///
     /// Возвращает ошибку, если очистить хранилище не удалось.
-    pub fn clear(&self, source: &str) -> Result<(), String> {
+    pub(crate) fn clear(&self, source: &str) -> Result<(), String> {
         self.session.clear(source)?;
 
         if self.keyring.available() {
@@ -190,30 +190,31 @@ struct SessionStore {
     entries: Mutex<HashMap<String, Credentials>>,
 }
 
+impl SessionStore {
+    /// Отравленный мьютекс означает потерянные данные сессии: такую ошибку
+    /// пользователь увидит как предупреждение, а не как падение.
+    fn guard(&self) -> Result<MutexGuard<'_, HashMap<String, Credentials>>, String> {
+        self.entries
+            .lock()
+            .map_err(|_| "session credential store is poisoned".to_string())
+    }
+}
+
 impl SecretStore for SessionStore {
     fn load(&self, account: &str) -> Result<Option<Credentials>, String> {
-        let entries = self
-            .entries
-            .lock()
-            .map_err(|_| "session credential store is poisoned".to_string())?;
-        Ok(entries.get(account).cloned())
+        Ok(self.guard()?.get(account).cloned())
     }
 
     fn save(&self, account: &str, credentials: &Credentials) -> Result<(), String> {
-        let mut entries = self
-            .entries
-            .lock()
-            .map_err(|_| "session credential store is poisoned".to_string())?;
-        entries.insert(account.to_string(), credentials.clone());
+        self.guard()?
+            .insert(account.to_string(), credentials.clone());
+
         Ok(())
     }
 
     fn clear(&self, account: &str) -> Result<(), String> {
-        let mut entries = self
-            .entries
-            .lock()
-            .map_err(|_| "session credential store is poisoned".to_string())?;
-        entries.remove(account);
+        self.guard()?.remove(account);
+
         Ok(())
     }
 
@@ -224,6 +225,8 @@ impl SecretStore for SessionStore {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 

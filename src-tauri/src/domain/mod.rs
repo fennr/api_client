@@ -3,15 +3,15 @@ use std::collections::HashMap;
 
 /// Описание одного эндпоинта API.
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ApiConfig {
-    pub name: String,
-    pub url: String,
+pub(crate) struct ApiConfig {
+    pub(crate) name: String,
+    pub(crate) url: String,
     #[serde(default)]
-    pub headers: HashMap<String, String>,
+    pub(crate) headers: HashMap<String, String>,
     #[serde(default)]
-    pub params: HashMap<String, String>,
+    pub(crate) params: HashMap<String, String>,
     #[serde(default)]
-    pub body: serde_json::Value,
+    pub(crate) body: serde_json::Value,
 }
 
 /// Источник API вместе с эндпоинтами.
@@ -19,28 +19,28 @@ pub struct ApiConfig {
 /// Учётные данные читаются из YAML как резервный вариант, но никогда не
 /// сериализуются обратно во фронтенд: он получает источник без секретов.
 #[derive(Serialize, Deserialize, Clone)]
-pub struct Source {
-    pub name: String,
-    pub base_url: String,
+pub(crate) struct Source {
+    pub(crate) name: String,
+    pub(crate) base_url: String,
     #[serde(default, skip_serializing)]
-    pub username: String,
+    pub(crate) username: String,
     #[serde(default, skip_serializing)]
-    pub password: String,
+    pub(crate) password: String,
     #[serde(default)]
-    pub endpoints: Vec<ApiConfig>,
+    pub(crate) endpoints: Vec<ApiConfig>,
 }
 
 /// Корневой документ конфигурации: источники API и их эндпоинты.
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct Config {
-    pub sources: Vec<Source>,
+pub(crate) struct Config {
+    pub(crate) sources: Vec<Source>,
 }
 
 impl ApiConfig {
     /// Полный адрес запроса для базового адреса источника.
     ///
     /// Слэши на стыке не удваиваются, пустой путь даёт сам базовый адрес.
-    pub fn absolute_url(&self, base_url: &str) -> String {
+    pub(crate) fn absolute_url(&self, base_url: &str) -> String {
         let base = base_url.trim_end_matches('/');
         let path = self.url.trim_start_matches('/');
 
@@ -56,13 +56,13 @@ impl ApiConfig {
 ///
 /// Намеренно не реализует `Debug`: секрет не должен попадать в логи.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Credentials {
-    pub username: String,
-    pub password: String,
+pub(crate) struct Credentials {
+    pub(crate) username: String,
+    pub(crate) password: String,
 }
 
 /// Порт хранилища секретов: системный keychain или память процесса.
-pub trait SecretStore: Send + Sync {
+pub(crate) trait SecretStore: Send + Sync {
     fn load(&self, account: &str) -> Result<Option<Credentials>, String>;
     fn save(&self, account: &str, credentials: &Credentials) -> Result<(), String>;
     fn clear(&self, account: &str) -> Result<(), String>;
@@ -71,9 +71,9 @@ pub trait SecretStore: Send + Sync {
 
 /// Логин и пароль источника для получения access-ключа.
 #[derive(Serialize, Deserialize)]
-pub struct AuthRequest {
-    pub username: String,
-    pub password: String,
+pub(crate) struct AuthRequest {
+    pub(crate) username: String,
+    pub(crate) password: String,
 }
 
 /// Заглушка вместо секрета в отладочном выводе.
@@ -102,19 +102,21 @@ impl std::fmt::Debug for AuthRequest {
 
 /// Ответ авторизации: access-ключ и сведения о подписке.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct AuthResponse {
+pub(crate) struct AuthResponse {
     #[serde(rename = "accessKey")]
-    pub access_key: String,
+    pub(crate) access_key: String,
     #[serde(default, rename = "endDateSubscription")]
-    pub end_date_subscription: String,
+    pub(crate) end_date_subscription: String,
     #[serde(default, rename = "commentRu")]
-    pub comment_ru: String,
+    pub(crate) comment_ru: String,
     #[serde(default, rename = "commentEn")]
-    pub comment_en: String,
+    pub(crate) comment_en: String,
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::*;
 
     #[test]

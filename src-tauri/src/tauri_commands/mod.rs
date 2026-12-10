@@ -3,13 +3,12 @@
 #![allow(clippy::used_underscore_binding)]
 
 use crate::application::{
-    AccessKeyCache, ApiService, CredentialManager, CredentialStatus, CredinformAuth, NoAuth,
-    SaveCredentialsResult,
+    load_config, AccessKeyCache, ApiService, CredentialManager, CredentialStatus, CredinformAuth,
+    NoAuth, SaveCredentialsResult,
 };
 use crate::domain::{ApiConfig, Config, Credentials, Source};
 use crate::infrastructure::{HttpTransport, KeyringStore};
 use log::info;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::Manager;
@@ -31,68 +30,69 @@ impl AppState {
     }
 }
 
-#[tauri::command]
-async fn read_config(app: tauri::AppHandle) -> Result<Config, String> {
-    let mut candidate_paths: Vec<PathBuf> = Vec::new();
+/// Собирает пути, где приложение ищет конфиг, в порядке приоритета.
+fn config_candidates(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
 
     if let Ok(path_str) = std::env::var("API_CLIENT_CONFIG") {
-        candidate_paths.push(PathBuf::from(path_str));
+        candidates.push(PathBuf::from(path_str));
     }
 
     if let Ok(current_dir) = std::env::current_dir() {
         info!("Current working directory: {}", current_dir.display());
-        candidate_paths.push(current_dir.join("config.yaml"));
-        candidate_paths.push(current_dir.join("config.yml"));
+        candidates.push(current_dir.join("config.yaml"));
+        candidates.push(current_dir.join("config.yml"));
     }
 
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             info!("Executable directory: {}", exe_dir.display());
-            candidate_paths.push(exe_dir.join("config.yaml"));
-            candidate_paths.push(exe_dir.join("config.yml"));
-            candidate_paths.push(exe_dir.join("resources").join("config.yaml"));
-            candidate_paths.push(exe_dir.join("resources").join("config.yml"));
+            candidates.push(exe_dir.join("config.yaml"));
+            candidates.push(exe_dir.join("config.yml"));
+            candidates.push(exe_dir.join("resources").join("config.yaml"));
+            candidates.push(exe_dir.join("resources").join("config.yml"));
 
             if let Some(parent_dir) = exe_dir.parent() {
-                candidate_paths.push(parent_dir.join("config.yaml"));
-                candidate_paths.push(parent_dir.join("config.yml"));
+                candidates.push(parent_dir.join("config.yaml"));
+                candidates.push(parent_dir.join("config.yml"));
             }
         }
     }
 
     if let Ok(resource_dir) = app.path().resource_dir() {
-        candidate_paths.push(resource_dir.join("config.yaml"));
-        candidate_paths.push(resource_dir.join("config.yml"));
+        candidates.push(resource_dir.join("config.yaml"));
+        candidates.push(resource_dir.join("config.yml"));
     }
 
     if let Some(proj_dirs) = directories::ProjectDirs::from("com", "api-client", "api_client") {
-        candidate_paths.push(proj_dirs.config_dir().join("config.yaml"));
-        candidate_paths.push(proj_dirs.config_dir().join("config.yml"));
-        candidate_paths.push(proj_dirs.preference_dir().join("config.yaml"));
-        candidate_paths.push(proj_dirs.preference_dir().join("config.yml"));
-        candidate_paths.push(proj_dirs.data_dir().join("config.yaml"));
-        candidate_paths.push(proj_dirs.data_dir().join("config.yml"));
+        candidates.push(proj_dirs.config_dir().join("config.yaml"));
+        candidates.push(proj_dirs.config_dir().join("config.yml"));
+        candidates.push(proj_dirs.preference_dir().join("config.yaml"));
+        candidates.push(proj_dirs.preference_dir().join("config.yml"));
+        candidates.push(proj_dirs.data_dir().join("config.yaml"));
+        candidates.push(proj_dirs.data_dir().join("config.yml"));
     }
 
-    let checked = candidate_paths
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
+    candidates
+}
 
-    let config_path = candidate_paths
-        .into_iter()
-        .find(|path| path.exists())
-        .ok_or_else(|| format!("config.yaml not found; checked: {checked}"))?;
+/// Читает и разбирает конфиг на блокирующем пуле.
+async fn load_config_in_background(app: tauri::AppHandle) -> Result<Config, String> {
+    let candidates = config_candidates(&app);
 
-    info!("Loading config from {}", config_path.display());
+    tauri::async_runtime::spawn_blocking(move || load_config(&candidates))
+        .await
+        .map_err(|error| format!("config task failed: {error}"))?
+}
 
-    let config_content = fs::read_to_string(&config_path)
-        .map_err(|error| format!("{}: {error}", config_path.display()))?;
-    let config: Config = serde_yaml::from_str(&config_content)
-        .map_err(|error| format!("{}: {error}", config_path.display()))?;
-
-    Ok(config)
+/// Читает конфиг из первого найденного кандидата.
+///
+/// # Errors
+///
+/// Возвращает ошибку, если файл не найден, не читается или не разбирается.
+#[tauri::command]
+async fn read_config(app: tauri::AppHandle) -> Result<Config, String> {
+    load_config_in_background(app).await
 }
 
 #[tauri::command]
@@ -102,9 +102,13 @@ async fn get_credential_status(
     source: String,
 ) -> Result<CredentialStatus, String> {
     let config = read_config(app).await?;
-    let source_config = find_source(&config, &source)?;
+    let source_config = find_source(&config, &source)?.clone();
+    let credentials = state.credentials.clone();
 
-    Ok(state.credentials.status(source_config))
+    // Keychain может показать системный диалог: команда не должна ждать его на воркере.
+    tauri::async_runtime::spawn_blocking(move || credentials.status(&source_config))
+        .await
+        .map_err(|error| format!("credential task failed: {error}"))
 }
 
 #[tauri::command]
@@ -121,14 +125,16 @@ async fn save_credentials(
         return Err("Username and password are required".to_string());
     }
 
-    let result = state.credentials.save(
-        &source,
-        &Credentials {
-            username: username.to_string(),
-            password,
-        },
-        remember,
-    )?;
+    let credentials = Credentials {
+        username: username.to_string(),
+        password,
+    };
+    let manager = state.credentials.clone();
+
+    let result =
+        tauri::async_runtime::spawn_blocking(move || manager.save(&source, &credentials, remember))
+            .await
+            .map_err(|error| format!("credential task failed: {error}"))??;
 
     state.access_keys.clear();
     Ok(result)
@@ -139,7 +145,12 @@ async fn clear_credentials(
     state: tauri::State<'_, AppState>,
     source: String,
 ) -> Result<(), String> {
-    state.credentials.clear(&source)?;
+    let manager = state.credentials.clone();
+
+    tauri::async_runtime::spawn_blocking(move || manager.clear(&source))
+        .await
+        .map_err(|error| format!("credential task failed: {error}"))??;
+
     state.access_keys.clear();
     Ok(())
 }
@@ -152,8 +163,13 @@ async fn make_credinform_request(
     api: ApiConfig,
 ) -> Result<String, String> {
     let config = read_config(app).await?;
-    let source_config = find_source(&config, &source)?;
-    let resolution = state.credentials.resolve(source_config);
+    let source_config = find_source(&config, &source)?.clone();
+    let manager = state.credentials.clone();
+    let resolve_target = source_config.clone();
+
+    let resolution = tauri::async_runtime::spawn_blocking(move || manager.resolve(&resolve_target))
+        .await
+        .map_err(|error| format!("credential task failed: {error}"))?;
 
     let Some(loaded) = resolution.credentials else {
         let detail = resolution
@@ -180,10 +196,8 @@ async fn make_credinform_request(
         state.access_keys.clone(),
     );
     let service = ApiService::new(http, auth);
-    let mut full_api = api;
-    full_api.url = format!("{}{}", source_config.base_url, full_api.url);
 
-    service.execute(full_api).await
+    service.execute(absolute_api(&source_config, api)).await
 }
 
 #[tauri::command]
@@ -195,12 +209,17 @@ async fn make_request(
 ) -> Result<String, String> {
     let config = read_config(app).await?;
     let source_config = find_source(&config, &source)?;
-
     let service = ApiService::new(state.http.clone(), NoAuth);
-    let mut full_api = api;
-    full_api.url = format!("{}{}", source_config.base_url, full_api.url);
 
-    service.execute(full_api).await
+    service.execute(absolute_api(source_config, api)).await
+}
+
+/// Приводит путь эндпоинта к полному адресу источника.
+fn absolute_api(source: &Source, api: ApiConfig) -> ApiConfig {
+    let mut full_api = api;
+    full_api.url = format!("{}{}", source.base_url, full_api.url);
+
+    full_api
 }
 
 fn find_source<'a>(config: &'a Config, name: &str) -> Result<&'a Source, String> {

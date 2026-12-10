@@ -127,6 +127,9 @@ impl CredentialManager {
 
     /// Сохраняет учётные данные. При недоступном keychain остаются в памяти
     /// сессии и возвращается предупреждение.
+    ///
+    /// Сохранение без запоминания не удаляет ранее сохранённый пароль: отказ от
+    /// чекбокса означает «не запоминать этот», а не «забыть прежний».
     pub fn save(
         &self,
         source: &str,
@@ -135,18 +138,10 @@ impl CredentialManager {
     ) -> Result<SaveCredentialsResult, String> {
         if !remember {
             self.session.save(source, credentials)?;
-            let warning = if self.keyring.available() {
-                match self.keyring.clear(source) {
-                    Ok(()) => None,
-                    Err(error) => Some(format!("could not clear the system keychain: {error}")),
-                }
-            } else {
-                None
-            };
 
             return Ok(SaveCredentialsResult {
                 persistent: false,
-                warning,
+                warning: None,
             });
         }
 
@@ -239,12 +234,11 @@ mod tests {
             }
         }
 
-        fn with_credentials(self, account: &str, credentials: Credentials) -> Self {
+        fn remember(&self, account: &str, credentials: Credentials) {
             self.entries
                 .lock()
                 .expect("not poisoned")
                 .insert(account.to_string(), credentials);
-            self
         }
     }
 
@@ -297,13 +291,17 @@ mod tests {
         }
     }
 
-    fn manager(store: FakeStore) -> CredentialManager {
-        CredentialManager::new(Arc::new(store))
+    fn store(available: bool) -> Arc<FakeStore> {
+        Arc::new(FakeStore::new(available))
+    }
+
+    fn manager(keyring: Arc<FakeStore>) -> CredentialManager {
+        CredentialManager::new(keyring)
     }
 
     #[test]
     fn uses_config_credentials_when_no_store_entry() {
-        let manager = manager(FakeStore::new(true));
+        let manager = manager(store(true));
         let resolution = manager.resolve(&source("config-user", "config-pass"));
 
         let loaded = resolution.credentials.expect("config credentials");
@@ -313,10 +311,9 @@ mod tests {
 
     #[test]
     fn keyring_credentials_win_over_config() {
-        let manager = manager(
-            FakeStore::new(true)
-                .with_credentials("Credinform", credentials("keyring-user", "keyring-pass")),
-        );
+        let keyring = store(true);
+        keyring.remember("Credinform", credentials("keyring-user", "keyring-pass"));
+        let manager = manager(keyring);
         let resolution = manager.resolve(&source("config-user", "config-pass"));
 
         let loaded = resolution.credentials.expect("keyring credentials");
@@ -326,10 +323,9 @@ mod tests {
 
     #[test]
     fn session_credentials_win_over_keyring() {
-        let manager = manager(
-            FakeStore::new(true)
-                .with_credentials("Credinform", credentials("keyring-user", "keyring-pass")),
-        );
+        let keyring = store(true);
+        keyring.remember("Credinform", credentials("keyring-user", "keyring-pass"));
+        let manager = manager(keyring);
 
         manager
             .save(
@@ -347,9 +343,9 @@ mod tests {
 
     #[test]
     fn falls_back_to_session_when_keyring_save_fails() {
-        let store = FakeStore::new(true);
-        store.fail_save.store(true, Ordering::SeqCst);
-        let manager = manager(store);
+        let keyring = store(true);
+        keyring.fail_save.store(true, Ordering::SeqCst);
+        let manager = manager(keyring);
 
         let result = manager
             .save("Credinform", &credentials("user", "pass"), true)
@@ -365,7 +361,7 @@ mod tests {
 
     #[test]
     fn status_reports_missing_credentials() {
-        let manager = manager(FakeStore::new(true));
+        let manager = manager(store(true));
         let status = manager.status(&source("", ""));
 
         assert!(!status.available);
@@ -373,11 +369,35 @@ mod tests {
     }
 
     #[test]
+    fn session_only_save_keeps_the_stored_keychain_password() {
+        let keyring = store(true);
+        keyring.remember("Credinform", credentials("keyring-user", "keyring-pass"));
+
+        let result = manager(keyring.clone())
+            .save(
+                "Credinform",
+                &credentials("session-user", "session-pass"),
+                false,
+            )
+            .expect("session save");
+
+        assert!(!result.persistent);
+        assert!(result.warning.is_none());
+
+        // Следующий запуск: сессии уже нет, сохранённый пароль должен остаться.
+        let next_run = manager(keyring).resolve(&source("", ""));
+        let loaded = next_run
+            .credentials
+            .expect("saved credentials survive the run");
+        assert_eq!(loaded.origin, CredentialOrigin::Keyring);
+        assert_eq!(loaded.credentials.username, "keyring-user");
+    }
+
+    #[test]
     fn status_reports_keyring_credentials() {
-        let manager = manager(
-            FakeStore::new(true)
-                .with_credentials("Credinform", credentials("keyring-user", "keyring-pass")),
-        );
+        let keyring = store(true);
+        keyring.remember("Credinform", credentials("keyring-user", "keyring-pass"));
+        let manager = manager(keyring);
         let status = manager.status(&source("", ""));
 
         assert!(status.available);

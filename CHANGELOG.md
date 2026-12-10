@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1](https://github.com/fennr/api_client/compare/v0.2.0...v0.2.1) (2026-12-10)
+
+### Bug Fixes
+
+* format response JSON and preserve request panel state ([60b3de7](https://github.com/fennr/api_client/commit/60b3de7d7f7f5e52cf538c192b6934449ffd66d0))
+
 ## [0.2.0](https://github.com/fennr/api_client/compare/v0.1.3...v0.2.0) (2026-12-10)
 
 ### Features

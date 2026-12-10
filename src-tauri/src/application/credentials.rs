@@ -360,6 +360,39 @@ mod tests {
     }
 
     #[test]
+    fn clear_removes_credentials_from_both_stores() {
+        let keyring = store(true);
+        keyring.remember("Credinform", credentials("keyring-user", "keyring-pass"));
+        let store_manager = manager(keyring.clone());
+        store_manager
+            .save(
+                "Credinform",
+                &credentials("session-user", "session-pass"),
+                false,
+            )
+            .expect("session save");
+
+        store_manager.clear("Credinform").expect("clear");
+
+        // Следующий запуск: сессии нет, keychain пуст.
+        let next_run = manager(keyring).resolve(&source("", ""));
+        assert!(next_run.credentials.is_none());
+    }
+
+    #[test]
+    fn status_reports_unavailable_keyring() {
+        let manager = manager(store(false));
+        let status = manager.status(&source("", ""));
+
+        assert!(!status.keyring_available);
+        assert!(!status.available);
+        assert_eq!(
+            status.warning.as_deref(),
+            Some("system keychain is unavailable")
+        );
+    }
+
+    #[test]
     fn status_reports_missing_credentials() {
         let manager = manager(store(true));
         let status = manager.status(&source("", ""));

@@ -1,11 +1,17 @@
 export type EditorMode = 'tree' | 'code' | 'view' | 'form' | 'text' | 'preview';
 
+export interface JsonEditorHandle {
+  expandAll: () => void;
+  collapseAll: () => void;
+}
+
 export interface JsonEditorProps {
   data: string;
   onChange?: (value: string) => void;
   options?: Record<string, unknown>;
   readOnly?: boolean;
   mode?: EditorMode;
+  autoExpandAll?: boolean;
   className?: string;
 }
 

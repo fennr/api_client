@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FC } from 'react';
-import type { ResponseViewerProps } from '../types/types';
+import { useEffect, useMemo, useRef, useState, type FC } from 'react';
+import type { JsonEditorHandle, ResponseViewerProps } from '../types/types';
 import { inspectJson } from '../utils/json';
 import { CopyButton } from './CopyButton';
 import { JsonEditor } from './JsonEditor';
@@ -16,6 +16,7 @@ export const ResponseViewer: FC<ResponseViewerProps> = ({
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [mode, setMode] = useState<'tree' | 'code'>('tree');
+  const editorRef = useRef<JsonEditorHandle>(null);
 
   useEffect(() => {
     if (!expanded) return;
@@ -36,6 +37,10 @@ export const ResponseViewer: FC<ResponseViewerProps> = ({
   const isJson = inspection?.kind === 'valid';
   const hasContent = Boolean(response) || Boolean(error);
   const meta = buildMeta(response, durationMs);
+  const displayResponse = useMemo(() => {
+    if (inspection?.kind !== 'valid') return response ?? '';
+    return JSON.stringify(inspection.value, null, 2);
+  }, [inspection, response]);
 
   return (
     <section className={`panel response-panel${expanded ? ' is-expanded' : ''}`}>
@@ -61,6 +66,28 @@ export const ResponseViewer: FC<ResponseViewerProps> = ({
                 aria-pressed={mode === 'code'}
               >
                 Code
+              </button>
+            </div>
+          )}
+          {isJson && mode === 'tree' && (
+            <div className="icon-group" role="group" aria-label="Tree actions">
+              <button
+                type="button"
+                className="ghost-button icon-button"
+                onClick={() => editorRef.current?.expandAll()}
+                title="Expand all"
+                aria-label="Expand all"
+              >
+                <ExpandAllIcon />
+              </button>
+              <button
+                type="button"
+                className="ghost-button icon-button"
+                onClick={() => editorRef.current?.collapseAll()}
+                title="Collapse all"
+                aria-label="Collapse all"
+              >
+                <CollapseAllIcon />
               </button>
             </div>
           )}
@@ -96,8 +123,10 @@ export const ResponseViewer: FC<ResponseViewerProps> = ({
         ) : isJson ? (
           <div className="editor-frame">
             <JsonEditor
-              data={response}
+              ref={editorRef}
+              data={displayResponse}
               mode={mode}
+              autoExpandAll
               readOnly
               className="editor-root"
               options={{ mode, onEditable: () => false }}
@@ -110,6 +139,32 @@ export const ResponseViewer: FC<ResponseViewerProps> = ({
     </section>
   );
 };
+
+const ExpandAllIcon: FC = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+    <path
+      d="M2 3l4 4 4-4M2 7l4 4 4-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const CollapseAllIcon: FC = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+    <path
+      d="M2 9l4-4 4 4M2 5l4-4 4 4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
 
 /** Длительность запроса и размер ответа для шапки панели. */
 function buildMeta(response: string | null, durationMs: number | null): string | null {

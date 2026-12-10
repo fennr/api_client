@@ -47,6 +47,7 @@ function App() {
   const [splitRatio, setSplitRatio] = useState(0.42);
 
   const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const bodyPreferenceRef = useRef(true);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
@@ -146,8 +147,15 @@ function App() {
     setSelectedApi(api);
     const text = bodyToText(api.body);
     setRequestBody(text);
-    setBodyOpen(text.trim().length > 0);
+    // Смена API не должна разворачивать тело, если пользователь его свернул.
+    setBodyOpen(text.trim().length > 0 && bodyPreferenceRef.current);
     resetResult();
+  };
+
+  const toggleBody = () => {
+    const next = !bodyOpen;
+    bodyPreferenceRef.current = next;
+    setBodyOpen(next);
   };
 
   const handleSourceChange = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -371,7 +379,7 @@ function App() {
           value={requestBody}
           onChange={setRequestBody}
           open={bodyOpen}
-          onToggle={() => setBodyOpen((value) => !value)}
+          onToggle={toggleBody}
           disabled={!selectedApi}
           style={bodyOpen ? { flexBasis: `${splitRatio * 100}%` } : undefined}
         />

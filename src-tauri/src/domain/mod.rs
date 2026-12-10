@@ -100,8 +100,8 @@ mod tests {
 
     #[test]
     fn example_yaml_config_parses() {
-        let config: Config =
-            serde_yaml::from_str(include_str!("../../../config.example.yaml")).expect("valid yaml");
+        let config: Config = serde_yaml_ng::from_str(include_str!("../../../config.example.yaml"))
+            .expect("valid yaml");
         let source = config.sources.first().expect("one source");
 
         assert_eq!(source.name, "Credinform");
@@ -178,7 +178,7 @@ mod tests {
             url: /minimal
         ";
 
-        let api: ApiConfig = serde_yaml::from_str(yaml).expect("minimal endpoint parses");
+        let api: ApiConfig = serde_yaml_ng::from_str(yaml).expect("minimal endpoint parses");
 
         assert!(api.headers.is_empty());
         assert!(api.params.is_empty());

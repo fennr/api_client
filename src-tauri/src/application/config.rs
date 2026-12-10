@@ -29,7 +29,7 @@ pub fn load_config(candidates: &[PathBuf]) -> Result<Config, String> {
     let content =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
 
-    serde_yaml::from_str(&content).map_err(|error| format!("{}: {error}", path.display()))
+    serde_yaml_ng::from_str(&content).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 #[cfg(test)]

@@ -30,6 +30,7 @@ keyring = "4"
 log = "0.4"
 directories = "6.0.0"
 async-trait = "0.1"
+tokio = { version = "1", features = ["sync"] }
 serde_yaml_ng = "0.10.0"
 
 [dev-dependencies]

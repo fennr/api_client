@@ -33,9 +33,10 @@ impl Authorizer for NoAuth {
 }
 
 /// Кэш access-ключей, чтобы не вызывать `GetAccessKey` на каждый запрос.
-#[derive(Default)]
 pub struct AccessKeyCache {
     entries: Mutex<HashMap<String, CachedAccessKey>>,
+    fetch_lock: tokio::sync::Mutex<()>,
+    ttl: Duration,
 }
 
 struct CachedAccessKey {
@@ -43,46 +44,74 @@ struct CachedAccessKey {
     expires_at: Instant,
 }
 
+impl Default for AccessKeyCache {
+    fn default() -> Self {
+        Self::with_ttl(ACCESS_KEY_TTL)
+    }
+}
+
 impl AccessKeyCache {
-    fn remove(&self, key: &str) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.remove(key);
+    /// Кэш с заданным сроком жизни ключа.
+    pub fn with_ttl(ttl: Duration) -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            fetch_lock: tokio::sync::Mutex::new(()),
+            ttl,
         }
     }
 
-    fn get(&self, key: &str) -> Option<String> {
-        let Ok(mut entries) = self.entries.lock() else {
-            return None;
-        };
+    /// Захватывает право получить ключ у сервера, чтобы одновременные запросы
+    /// не вызывали авторизацию дважды.
+    async fn lock_fetch(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.fetch_lock.lock().await
+    }
 
-        if entries
-            .get(key)
-            .is_some_and(|cached| cached.expires_at <= Instant::now())
-        {
-            entries.remove(key);
+    /// Отравленный мьютекс не мешает работе: кэш не держит инвариантов между
+    /// записями, поэтому данные после паники остаются пригодными.
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, CachedAccessKey>> {
+        self.entries.clear_poison();
+
+        match self.entries.lock() {
+            Ok(entries) => entries,
+            Err(poisoned) => poisoned.into_inner(),
         }
+    }
+
+    fn remove(&self, key: &str) {
+        self.entries().remove(key);
+    }
+
+    fn get(&self, key: &str) -> Option<String> {
+        let mut entries = self.entries();
+        let now = Instant::now();
+
+        entries.retain(|_, cached| cached.expires_at > now);
 
         entries.get(key).map(|cached| cached.value.clone())
     }
 
     fn insert(&self, key: String, value: String) {
-        let Ok(mut entries) = self.entries.lock() else {
-            return;
-        };
+        let now = Instant::now();
+        let mut entries = self.entries();
 
+        // Просроченные записи не должны накапливаться.
+        entries.retain(|_, cached| cached.expires_at > now);
         entries.insert(
             key,
             CachedAccessKey {
                 value,
-                expires_at: Instant::now() + ACCESS_KEY_TTL,
+                expires_at: now + self.ttl,
             },
         );
     }
 
     pub fn clear(&self) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.clear();
-        }
+        self.entries().clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries().len()
     }
 }
 
@@ -120,6 +149,12 @@ impl CredinformAuth {
 impl Authorizer for CredinformAuth {
     async fn fetch_access_key(&self) -> Result<Option<String>, String> {
         let cache_key = self.cache_key();
+        if let Some(key) = self.cache.get(&cache_key) {
+            return Ok(Some(key));
+        }
+
+        // Второй запрос ждёт первого и забирает уже полученный ключ.
+        let _guard = self.cache.lock_fetch().await;
         if let Some(key) = self.cache.get(&cache_key) {
             return Ok(Some(key));
         }
@@ -254,6 +289,64 @@ mod tests {
         assert_eq!(cache.get("key"), Some("value".to_string()));
         cache.clear();
         assert_eq!(cache.get("key"), None);
+    }
+
+    #[test]
+    fn cache_survives_a_panicked_holder() {
+        let cache = Arc::new(AccessKeyCache::default());
+        cache.insert("key".to_string(), "value".to_string());
+
+        let panicker = Arc::clone(&cache);
+        let _ = std::thread::spawn(move || {
+            let _guard = panicker.entries.lock().expect("not poisoned");
+            panic!("проверка отравления мьютекса");
+        })
+        .join();
+
+        cache.insert("other".to_string(), "next".to_string());
+
+        assert_eq!(cache.get("key"), Some("value".to_string()));
+        assert_eq!(cache.get("other"), Some("next".to_string()));
+    }
+
+    #[test]
+    fn expired_entries_are_dropped_when_new_keys_arrive() {
+        let cache = AccessKeyCache::with_ttl(Duration::from_millis(1));
+        cache.insert("old".to_string(), "value".to_string());
+        std::thread::sleep(Duration::from_millis(5));
+
+        cache.insert("new".to_string(), "value".to_string());
+
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.get("old"), None);
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_share_one_access_key() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/Authorization/GetAccessKey"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(50))
+                    .set_body_string(r#"{"accessKey":"shared-key"}"#),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let auth = Arc::new(CredinformAuth::new(
+            HttpTransport::new(),
+            server.uri(),
+            "user".to_string(),
+            "pass".to_string(),
+            Arc::new(AccessKeyCache::default()),
+        ));
+
+        let (first, second) = tokio::join!(auth.fetch_access_key(), auth.fetch_access_key());
+
+        assert_eq!(first.expect("first key"), Some("shared-key".to_string()));
+        assert_eq!(second.expect("second key"), Some("shared-key".to_string()));
     }
 
     #[tokio::test]

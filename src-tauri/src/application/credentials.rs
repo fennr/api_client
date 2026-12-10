@@ -1,0 +1,386 @@
+use crate::domain::{Credentials, SecretStore, Source};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// Откуда взяты учётные данные.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CredentialOrigin {
+    Keyring,
+    Session,
+    Config,
+}
+
+/// Состояние учётных данных, безопасное для передачи во фронтенд.
+#[derive(Debug, Serialize)]
+pub struct CredentialStatus {
+    pub available: bool,
+    pub origin: Option<CredentialOrigin>,
+    pub keyring_available: bool,
+    pub warning: Option<String>,
+}
+
+/// Результат сохранения: постоянно или только на текущую сессию.
+#[derive(Debug, Serialize)]
+pub struct SaveCredentialsResult {
+    pub persistent: bool,
+    pub warning: Option<String>,
+}
+
+pub struct LoadedCredentials {
+    pub credentials: Credentials,
+    pub origin: CredentialOrigin,
+}
+
+/// Результат поиска учётных данных: сами данные для запроса и сведения
+/// для статуса. Секреты наружу не сериализуются.
+pub struct Resolution {
+    pub credentials: Option<LoadedCredentials>,
+    pub keyring_available: bool,
+    pub warning: Option<String>,
+}
+
+/// Разрешает учётные данные в порядке: сессия → системный keychain → YAML.
+pub struct CredentialManager {
+    keyring: Arc<dyn SecretStore>,
+    session: SessionStore,
+}
+
+impl CredentialManager {
+    pub fn new(keyring: Arc<dyn SecretStore>) -> Self {
+        Self {
+            keyring,
+            session: SessionStore::default(),
+        }
+    }
+
+    pub fn status(&self, source: &Source) -> CredentialStatus {
+        let resolution = self.resolve(source);
+
+        CredentialStatus {
+            available: resolution.credentials.is_some(),
+            origin: resolution.credentials.map(|loaded| loaded.origin),
+            keyring_available: resolution.keyring_available,
+            warning: resolution.warning,
+        }
+    }
+
+    pub fn resolve(&self, source: &Source) -> Resolution {
+        let keyring_available = self.keyring.available();
+        let mut warning = None;
+
+        match self.session.load(&source.name) {
+            Ok(Some(credentials)) => {
+                return Resolution {
+                    credentials: Some(LoadedCredentials {
+                        credentials,
+                        origin: CredentialOrigin::Session,
+                    }),
+                    keyring_available,
+                    warning: None,
+                };
+            }
+            Ok(None) => {}
+            Err(error) => warning = Some(error),
+        }
+
+        if keyring_available {
+            match self.keyring.load(&source.name) {
+                Ok(Some(credentials)) => {
+                    return Resolution {
+                        credentials: Some(LoadedCredentials {
+                            credentials,
+                            origin: CredentialOrigin::Keyring,
+                        }),
+                        keyring_available,
+                        warning: None,
+                    };
+                }
+                Ok(None) => {}
+                Err(error) => warning = Some(error),
+            }
+        } else {
+            warning.get_or_insert_with(|| "system keychain is unavailable".to_string());
+        }
+
+        if !source.username.is_empty() && !source.password.is_empty() {
+            return Resolution {
+                credentials: Some(LoadedCredentials {
+                    credentials: Credentials {
+                        username: source.username.clone(),
+                        password: source.password.clone(),
+                    },
+                    origin: CredentialOrigin::Config,
+                }),
+                keyring_available,
+                warning,
+            };
+        }
+
+        Resolution {
+            credentials: None,
+            keyring_available,
+            warning,
+        }
+    }
+
+    /// Сохраняет учётные данные. При недоступном keychain остаются в памяти
+    /// сессии и возвращается предупреждение.
+    pub fn save(
+        &self,
+        source: &str,
+        credentials: &Credentials,
+        remember: bool,
+    ) -> Result<SaveCredentialsResult, String> {
+        if !remember {
+            self.session.save(source, credentials)?;
+            let warning = if self.keyring.available() {
+                match self.keyring.clear(source) {
+                    Ok(()) => None,
+                    Err(error) => Some(format!("could not clear the system keychain: {error}")),
+                }
+            } else {
+                None
+            };
+
+            return Ok(SaveCredentialsResult {
+                persistent: false,
+                warning,
+            });
+        }
+
+        match self.keyring.save(source, credentials) {
+            Ok(()) => {
+                let _ = self.session.clear(source);
+                Ok(SaveCredentialsResult {
+                    persistent: true,
+                    warning: None,
+                })
+            }
+            Err(error) => {
+                self.session.save(source, credentials)?;
+                Ok(SaveCredentialsResult {
+                    persistent: false,
+                    warning: Some(format!(
+                        "system keychain is unavailable ({error}); credentials are kept for this session only"
+                    )),
+                })
+            }
+        }
+    }
+
+    pub fn clear(&self, source: &str) -> Result<(), String> {
+        self.session.clear(source)?;
+
+        if self.keyring.available() {
+            self.keyring.clear(source)?;
+        }
+
+        Ok(())
+    }
+}
+
+/// Учётные данные, введённые в приложении на текущую сессию.
+#[derive(Default)]
+struct SessionStore {
+    entries: Mutex<HashMap<String, Credentials>>,
+}
+
+impl SecretStore for SessionStore {
+    fn load(&self, account: &str) -> Result<Option<Credentials>, String> {
+        let entries = self
+            .entries
+            .lock()
+            .map_err(|_| "session credential store is poisoned".to_string())?;
+        Ok(entries.get(account).cloned())
+    }
+
+    fn save(&self, account: &str, credentials: &Credentials) -> Result<(), String> {
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| "session credential store is poisoned".to_string())?;
+        entries.insert(account.to_string(), credentials.clone());
+        Ok(())
+    }
+
+    fn clear(&self, account: &str) -> Result<(), String> {
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| "session credential store is poisoned".to_string())?;
+        entries.remove(account);
+        Ok(())
+    }
+
+    fn available(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct FakeStore {
+        available: bool,
+        fail_save: AtomicBool,
+        entries: Mutex<HashMap<String, Credentials>>,
+    }
+
+    impl FakeStore {
+        fn new(available: bool) -> Self {
+            Self {
+                available,
+                fail_save: AtomicBool::new(false),
+                entries: Mutex::new(HashMap::new()),
+            }
+        }
+
+        fn with_credentials(self, account: &str, credentials: Credentials) -> Self {
+            self.entries
+                .lock()
+                .expect("not poisoned")
+                .insert(account.to_string(), credentials);
+            self
+        }
+    }
+
+    impl SecretStore for FakeStore {
+        fn load(&self, account: &str) -> Result<Option<Credentials>, String> {
+            Ok(self
+                .entries
+                .lock()
+                .expect("not poisoned")
+                .get(account)
+                .cloned())
+        }
+
+        fn save(&self, account: &str, credentials: &Credentials) -> Result<(), String> {
+            if self.fail_save.load(Ordering::SeqCst) {
+                return Err("keychain is locked".to_string());
+            }
+
+            self.entries
+                .lock()
+                .expect("not poisoned")
+                .insert(account.to_string(), credentials.clone());
+            Ok(())
+        }
+
+        fn clear(&self, account: &str) -> Result<(), String> {
+            self.entries.lock().expect("not poisoned").remove(account);
+            Ok(())
+        }
+
+        fn available(&self) -> bool {
+            self.available
+        }
+    }
+
+    fn credentials(username: &str, password: &str) -> Credentials {
+        Credentials {
+            username: username.to_string(),
+            password: password.to_string(),
+        }
+    }
+
+    fn source(username: &str, password: &str) -> Source {
+        Source {
+            name: "Credinform".to_string(),
+            base_url: "https://example.test".to_string(),
+            username: username.to_string(),
+            password: password.to_string(),
+            endpoints: Vec::new(),
+        }
+    }
+
+    fn manager(store: FakeStore) -> CredentialManager {
+        CredentialManager::new(Arc::new(store))
+    }
+
+    #[test]
+    fn uses_config_credentials_when_no_store_entry() {
+        let manager = manager(FakeStore::new(true));
+        let resolution = manager.resolve(&source("config-user", "config-pass"));
+
+        let loaded = resolution.credentials.expect("config credentials");
+        assert_eq!(loaded.origin, CredentialOrigin::Config);
+        assert_eq!(loaded.credentials.username, "config-user");
+    }
+
+    #[test]
+    fn keyring_credentials_win_over_config() {
+        let manager = manager(
+            FakeStore::new(true)
+                .with_credentials("Credinform", credentials("keyring-user", "keyring-pass")),
+        );
+        let resolution = manager.resolve(&source("config-user", "config-pass"));
+
+        let loaded = resolution.credentials.expect("keyring credentials");
+        assert_eq!(loaded.origin, CredentialOrigin::Keyring);
+        assert_eq!(loaded.credentials.username, "keyring-user");
+    }
+
+    #[test]
+    fn session_credentials_win_over_keyring() {
+        let manager = manager(
+            FakeStore::new(true)
+                .with_credentials("Credinform", credentials("keyring-user", "keyring-pass")),
+        );
+
+        manager
+            .save(
+                "Credinform",
+                &credentials("session-user", "session-pass"),
+                false,
+            )
+            .expect("session save");
+
+        let resolution = manager.resolve(&source("", ""));
+        let loaded = resolution.credentials.expect("session credentials");
+        assert_eq!(loaded.origin, CredentialOrigin::Session);
+        assert_eq!(loaded.credentials.username, "session-user");
+    }
+
+    #[test]
+    fn falls_back_to_session_when_keyring_save_fails() {
+        let store = FakeStore::new(true);
+        store.fail_save.store(true, Ordering::SeqCst);
+        let manager = manager(store);
+
+        let result = manager
+            .save("Credinform", &credentials("user", "pass"), true)
+            .expect("save does not fail");
+
+        assert!(!result.persistent);
+        assert!(result.warning.is_some());
+
+        let resolution = manager.resolve(&source("", ""));
+        let loaded = resolution.credentials.expect("session fallback");
+        assert_eq!(loaded.origin, CredentialOrigin::Session);
+    }
+
+    #[test]
+    fn status_reports_missing_credentials() {
+        let manager = manager(FakeStore::new(true));
+        let status = manager.status(&source("", ""));
+
+        assert!(!status.available);
+        assert_eq!(status.origin, None);
+    }
+
+    #[test]
+    fn status_reports_keyring_credentials() {
+        let manager = manager(
+            FakeStore::new(true)
+                .with_credentials("Credinform", credentials("keyring-user", "keyring-pass")),
+        );
+        let status = manager.status(&source("", ""));
+
+        assert!(status.available);
+        assert_eq!(status.origin, Some(CredentialOrigin::Keyring));
+    }
+}

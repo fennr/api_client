@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from '@tauri-apps/api/core';
 import { type RequestParams } from '../types/types';
 import { ApiService } from '../services/apiService';
 
@@ -14,25 +14,30 @@ export const useApi = () => {
   }: RequestParams): Promise<string> => {
     setRequestInProgress(true);
     try {
-      const bodyJson = JSON.parse(requestBody);
-      let updatedApi = { ...selectedApi };
-      let command = "";
-      // Добавляем companyId только для Credinform API
+      // Пустое тело означает запрос без тела: Rust-транспорт не добавляет JSON.
+      const bodyJson: unknown = requestBody.trim() ? JSON.parse(requestBody) : null;
+      const updatedApi = { ...selectedApi };
+
       if (ApiService.isCredinformSource(source.name)) {
-        command = "make_credinform_request";
         if (ApiService.needsCompanyId(source, selectedApi)) {
+          const base = isPlainObject(bodyJson) ? bodyJson : {};
           updatedApi.body = {
-            ...bodyJson,
+            ...base,
             companyId,
-            language: "Russian",
+            language: 'Russian',
           };
+        } else {
+          updatedApi.body = bodyJson;
         }
-      } else {
-        updatedApi.body = bodyJson;
-        command = "make_request";
+
+        return await invoke<string>('make_credinform_request', {
+          source: source.name,
+          api: updatedApi,
+        });
       }
 
-      return await invoke<string>(command, {
+      updatedApi.body = bodyJson;
+      return await invoke<string>('make_request', {
         source: source.name,
         api: updatedApi,
       });
@@ -43,3 +48,8 @@ export const useApi = () => {
 
   return { makeRequest, requestInProgress };
 };
+
+/** Проверяет, что значение — обычный объект, который можно расширить полями. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

@@ -5,8 +5,6 @@ export interface Config {
 export interface Source {
   name: string;
   base_url: string;
-  username: string;
-  password: string;
   endpoints: ApiConfig[];
 }
 

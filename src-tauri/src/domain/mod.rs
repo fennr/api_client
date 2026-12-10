@@ -1,27 +1,55 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// Описание одного эндпоинта API.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ApiConfig {
     pub name: String,
     pub url: String,
+    #[serde(default)]
     pub headers: HashMap<String, String>,
+    #[serde(default)]
     pub params: HashMap<String, String>,
+    #[serde(default)]
     pub body: serde_json::Value,
 }
 
+/// Источник API вместе с эндпоинтами.
+///
+/// Учётные данные читаются из YAML как резервный вариант, но никогда не
+/// сериализуются обратно во фронтенд: он получает источник без секретов.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Source {
     pub name: String,
     pub base_url: String,
+    #[serde(default, skip_serializing)]
     pub username: String,
+    #[serde(default, skip_serializing)]
     pub password: String,
+    #[serde(default)]
     pub endpoints: Vec<ApiConfig>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Config {
     pub sources: Vec<Source>,
+}
+
+/// Пара логин/пароль для авторизации у источника.
+///
+/// Намеренно не реализует `Debug`: секрет не должен попадать в логи.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+}
+
+/// Порт хранилища секретов: системный keychain или память процесса.
+pub trait SecretStore: Send + Sync {
+    fn load(&self, account: &str) -> Result<Option<Credentials>, String>;
+    fn save(&self, account: &str, credentials: &Credentials) -> Result<(), String>;
+    fn clear(&self, account: &str) -> Result<(), String>;
+    fn available(&self) -> bool;
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -34,17 +62,68 @@ pub struct AuthRequest {
 pub struct AuthResponse {
     #[serde(rename = "accessKey")]
     pub access_key: String,
-    #[serde(rename = "endDateSubscription")]
+    #[serde(default, rename = "endDateSubscription")]
     pub end_date_subscription: String,
-    #[serde(rename = "commentRu")]
+    #[serde(default, rename = "commentRu")]
     pub comment_ru: String,
-    #[serde(rename = "commentEn")]
+    #[serde(default, rename = "commentEn")]
     pub comment_en: String,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn example_yaml_config_parses() {
+        let config: Config =
+            serde_yaml::from_str(include_str!("../../../config.example.yaml")).expect("valid yaml");
+        let source = config.sources.first().expect("one source");
+
+        assert_eq!(source.name, "Credinform");
+        assert!(!source.endpoints.is_empty());
+
+        let search = source
+            .endpoints
+            .iter()
+            .find(|endpoint| endpoint.name == "Search Company")
+            .expect("Search Company endpoint");
+        assert_eq!(
+            search.params.get("apiVersion").map(String::as_str),
+            Some("1.9")
+        );
+    }
+
+    #[test]
+    fn source_serialization_hides_credentials() {
+        let source = Source {
+            name: "Credinform".to_string(),
+            base_url: "https://example.test".to_string(),
+            username: "secret-user".to_string(),
+            password: "secret-password".to_string(),
+            endpoints: Vec::new(),
+        };
+
+        let json = serde_json::to_string(&source).expect("source serializes");
+
+        assert!(!json.contains("secret-user"));
+        assert!(!json.contains("secret-password"));
+        assert!(!json.contains("username"));
+    }
+
+    #[test]
+    fn api_config_defaults_allow_minimal_yaml() {
+        let yaml = r"
+            name: Minimal
+            url: /minimal
+        ";
+
+        let api: ApiConfig = serde_yaml::from_str(yaml).expect("minimal endpoint parses");
+
+        assert!(api.headers.is_empty());
+        assert!(api.params.is_empty());
+        assert_eq!(api.body, serde_json::Value::Null);
+    }
 
     #[test]
     fn auth_response_deserializes_camel_case_fields() {
@@ -60,5 +139,14 @@ mod tests {
         assert_eq!(resp.end_date_subscription, "2025-01-01");
         assert_eq!(resp.comment_ru, "ок");
         assert_eq!(resp.comment_en, "ok");
+    }
+
+    #[test]
+    fn auth_response_accepts_missing_optional_fields() {
+        let resp: AuthResponse =
+            serde_json::from_str(r#"{"accessKey":"abc123"}"#).expect("valid json");
+
+        assert_eq!(resp.access_key, "abc123");
+        assert_eq!(resp.comment_ru, "");
     }
 }

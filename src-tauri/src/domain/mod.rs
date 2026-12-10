@@ -18,7 +18,7 @@ pub struct ApiConfig {
 ///
 /// Учётные данные читаются из YAML как резервный вариант, но никогда не
 /// сериализуются обратно во фронтенд: он получает источник без секретов.
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Source {
     pub name: String,
     pub base_url: String,
@@ -52,10 +52,34 @@ pub trait SecretStore: Send + Sync {
     fn available(&self) -> bool;
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct AuthRequest {
     pub username: String,
     pub password: String,
+}
+
+/// Заглушка вместо секрета в отладочном выводе.
+const REDACTED: &str = "<redacted>";
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Source")
+            .field("name", &self.name)
+            .field("base_url", &self.base_url)
+            .field("username", &REDACTED)
+            .field("password", &REDACTED)
+            .field("endpoints", &self.endpoints)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for AuthRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthRequest")
+            .field("username", &REDACTED)
+            .field("password", &REDACTED)
+            .finish()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -109,6 +133,42 @@ mod tests {
         assert!(!json.contains("secret-user"));
         assert!(!json.contains("secret-password"));
         assert!(!json.contains("username"));
+    }
+
+    #[test]
+    fn debug_output_hides_credentials() {
+        let source = Source {
+            name: "Credinform".to_string(),
+            base_url: "https://example.test".to_string(),
+            username: "secret-user".to_string(),
+            password: "secret-password".to_string(),
+            endpoints: Vec::new(),
+        };
+
+        let text = format!("{source:?}");
+        assert!(
+            !text.contains("secret-user"),
+            "source leaks username: {text}"
+        );
+        assert!(
+            !text.contains("secret-password"),
+            "source leaks password: {text}"
+        );
+
+        let request = AuthRequest {
+            username: "secret-user".to_string(),
+            password: "secret-password".to_string(),
+        };
+
+        let text = format!("{request:?}");
+        assert!(
+            !text.contains("secret-user"),
+            "auth request leaks username: {text}"
+        );
+        assert!(
+            !text.contains("secret-password"),
+            "auth request leaks password: {text}"
+        );
     }
 
     #[test]

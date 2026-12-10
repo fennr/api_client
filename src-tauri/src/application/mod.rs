@@ -129,7 +129,8 @@ impl Authorizer for CredinformAuth {
                 &HashMap::new(),
                 &auth_request,
             )
-            .await?;
+            .await
+            .map_err(|error| error.to_string())?;
 
         self.cache.insert(cache_key, data.access_key.clone());
         Ok(Some(data.access_key))
@@ -154,6 +155,7 @@ impl<A: Authorizer> ApiService<A> {
         self.http
             .post_json_value(&api.url, &api.headers, &api.params, &api.body)
             .await
+            .map_err(|error| error.to_string())
     }
 }
 

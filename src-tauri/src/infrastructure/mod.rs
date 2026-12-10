@@ -3,11 +3,59 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::fmt;
 use std::time::Duration;
 
 mod keyring_store;
 
 pub use keyring_store::KeyringStore;
+
+/// Причина, по которой запрос не вернул тело ответа.
+#[derive(Debug)]
+pub enum TransportError {
+    /// Сбой транспорта: соединение, DNS, таймаут.
+    Request(reqwest::Error),
+    /// Сервер ответил статусом вне диапазона 2xx; тело сохранено для отчёта.
+    Status {
+        status: reqwest::StatusCode,
+        body: String,
+    },
+    /// Тело ответа не разобралось в ожидаемый тип.
+    Decode {
+        url: String,
+        source: serde_json::Error,
+    },
+}
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Request(error) => write!(f, "request failed: {error}"),
+            Self::Status { status, body } => {
+                let body = body.trim();
+
+                if body.is_empty() {
+                    write!(f, "HTTP {status}")
+                } else {
+                    write!(f, "HTTP {status}: {body}")
+                }
+            }
+            Self::Decode { url, source } => {
+                write!(f, "invalid JSON response from {url}: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for TransportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Request(error) => Some(error),
+            Self::Decode { source, .. } => Some(source),
+            Self::Status { .. } => None,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct HttpTransport {
@@ -55,22 +103,14 @@ impl HttpTransport {
         headers: &HashMap<String, String>,
         params: &HashMap<String, String>,
         body: &Value,
-    ) -> Result<String, String> {
+    ) -> Result<String, TransportError> {
         let mut request = self.request(url, headers, params);
 
         if !body.is_null() {
             request = request.json(body);
         }
 
-        let response = request.send().await.map_err(|e| e.to_string())?;
-        let status = response.status();
-        let response_text = response.text().await.map_err(|e| e.to_string())?;
-
-        if !status.is_success() {
-            return Err(http_error(status, &response_text));
-        }
-
-        Ok(response_text)
+        self.send(request).await
     }
 
     pub async fn post_json<TReq, TRes>(
@@ -79,40 +119,35 @@ impl HttpTransport {
         headers: &HashMap<String, String>,
         params: &HashMap<String, String>,
         body: &TReq,
-    ) -> Result<TRes, String>
+    ) -> Result<TRes, TransportError>
     where
         TReq: Serialize + ?Sized,
         TRes: DeserializeOwned,
     {
         let request = self.request(url, headers, params).json(body);
-        let response = request.send().await.map_err(|e| e.to_string())?;
+        let response_text = self.send(request).await?;
+
+        serde_json::from_str(&response_text).map_err(|source| TransportError::Decode {
+            url: url.to_string(),
+            source,
+        })
+    }
+
+    /// Отправляет запрос и отделяет успешное тело от статусной ошибки.
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<String, TransportError> {
+        let response = request.send().await.map_err(TransportError::Request)?;
         let status = response.status();
-        let response_text = response.text().await.map_err(|e| e.to_string())?;
+        let response_text = response.text().await.map_err(TransportError::Request)?;
 
         if !status.is_success() {
-            return Err(http_error(status, &response_text));
+            return Err(TransportError::Status {
+                status,
+                body: response_text,
+            });
         }
 
-        serde_json::from_str(&response_text)
-            .map_err(|e| format!("invalid JSON response from {url}: {e}"))
+        Ok(response_text)
     }
-}
-
-/// Формирует ошибку с HTTP-статусом и фрагментом тела ответа.
-fn http_error(status: reqwest::StatusCode, body: &str) -> String {
-    const BODY_LIMIT: usize = 4000;
-
-    let body = body.trim();
-    if body.is_empty() {
-        return format!("HTTP {status}");
-    }
-
-    if body.chars().count() > BODY_LIMIT {
-        let excerpt: String = body.chars().take(BODY_LIMIT).collect();
-        return format!("HTTP {status}: {excerpt}…");
-    }
-
-    format!("HTTP {status}: {body}")
 }
 
 #[cfg(test)]
@@ -162,10 +197,56 @@ mod tests {
                 &json!({}),
             )
             .await
-            .expect_err("server error must fail");
+            .expect_err("server error must fail")
+            .to_string();
 
         assert!(error.contains("500"), "unexpected error: {error}");
         assert!(error.contains("boom"), "unexpected error: {error}");
+    }
+
+    #[tokio::test]
+    async fn error_response_is_reported_as_a_status_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+            .mount(&server)
+            .await;
+
+        let transport = HttpTransport::new();
+        let error = transport
+            .post_json_value(&server.uri(), &no_map(), &no_map(), &json!({}))
+            .await
+            .expect_err("server error must fail");
+
+        match &error {
+            TransportError::Status { status, body } => {
+                assert_eq!(*status, reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+                assert_eq!(body, "boom");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(std::error::Error::source(&error).is_none());
+    }
+
+    #[tokio::test]
+    async fn invalid_json_body_is_a_decode_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+            .mount(&server)
+            .await;
+
+        let transport = HttpTransport::new();
+        let error = transport
+            .post_json::<_, serde_json::Value>(&server.uri(), &no_map(), &no_map(), &json!({}))
+            .await
+            .expect_err("non-JSON body must fail");
+
+        match &error {
+            TransportError::Decode { url, .. } => assert_eq!(url, &server.uri()),
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(std::error::Error::source(&error).is_some());
     }
 
     #[tokio::test]

@@ -19,7 +19,9 @@ const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 ///
 /// `fetch_access_key` возвращает ошибку, если ключ получить не удалось; причина
 /// уже содержит текст, пригодный для показа пользователю.
-#[expect(
+// `allow`, а не `expect`: срабатывание линта на коде `#[async_trait]` зависит
+// от версии clippy, и ожидание остаётся невыполненным на другой версии.
+#[allow(
     clippy::double_must_use,
     reason = "#[async_trait] добавляет must_use поверх уже must_use-типа Result"
 )]

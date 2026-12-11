@@ -21,6 +21,15 @@ pub(crate) struct CredentialStatus {
     pub(crate) warning: Option<String>,
 }
 
+/// Куда сохранить учётные данные.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Storage {
+    /// Только до перезапуска приложения.
+    Session,
+    /// В системное хранилище секретов.
+    Keychain,
+}
+
 /// Результат сохранения: постоянно или только на текущую сессию.
 #[derive(Debug, Serialize)]
 pub(crate) struct SaveCredentialsResult {
@@ -137,9 +146,9 @@ impl CredentialManager {
         &self,
         source: &str,
         credentials: &Credentials,
-        remember: bool,
+        storage: Storage,
     ) -> Result<SaveCredentialsResult, String> {
-        if !remember {
+        if storage == Storage::Session {
             self.session.save(source, credentials)?;
 
             return Ok(SaveCredentialsResult {
@@ -342,7 +351,7 @@ mod tests {
             .save(
                 "Credinform",
                 &credentials("session-user", "session-pass"),
-                false,
+                Storage::Session,
             )
             .expect("session save");
 
@@ -359,7 +368,11 @@ mod tests {
         let manager = manager(keyring);
 
         let result = manager
-            .save("Credinform", &credentials("user", "pass"), true)
+            .save(
+                "Credinform",
+                &credentials("user", "pass"),
+                Storage::Keychain,
+            )
             .expect("save does not fail");
 
         assert!(!result.persistent);
@@ -379,7 +392,7 @@ mod tests {
             .save(
                 "Credinform",
                 &credentials("session-user", "session-pass"),
-                false,
+                Storage::Session,
             )
             .expect("session save");
 
@@ -421,7 +434,7 @@ mod tests {
             .save(
                 "Credinform",
                 &credentials("session-user", "session-pass"),
-                false,
+                Storage::Session,
             )
             .expect("session save");
 

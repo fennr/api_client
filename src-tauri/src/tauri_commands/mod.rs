@@ -4,7 +4,7 @@
 
 use crate::application::{
     AccessKeyCache, ApiService, ConfigCache, CredentialManager, CredentialStatus, CredinformAuth,
-    NoAuth, SaveCredentialsResult,
+    NoAuth, SaveCredentialsResult, Storage,
 };
 use crate::domain::{ApiConfig, Config, Credentials, Source};
 use crate::infrastructure::{HttpTransport, KeyringStore};
@@ -140,10 +140,15 @@ async fn save_credentials(
         username: username.to_string(),
         password,
     };
+    let storage = if remember {
+        Storage::Keychain
+    } else {
+        Storage::Session
+    };
     let manager = state.credentials.clone();
 
     let result =
-        tauri::async_runtime::spawn_blocking(move || manager.save(&source, &credentials, remember))
+        tauri::async_runtime::spawn_blocking(move || manager.save(&source, &credentials, storage))
             .await
             .map_err(|error| format!("credential task failed: {error}"))??;
 

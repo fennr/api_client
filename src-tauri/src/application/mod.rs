@@ -9,7 +9,7 @@ mod config;
 mod credentials;
 
 pub(crate) use config::ConfigCache;
-pub(crate) use credentials::{CredentialManager, CredentialStatus, SaveCredentialsResult};
+pub(crate) use credentials::{CredentialManager, CredentialStatus, SaveCredentialsResult, Storage};
 
 const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 

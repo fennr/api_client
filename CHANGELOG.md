@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.2](https://github.com/fennr/api_client/compare/v0.2.1...v0.2.2) (2026-12-11)
+
+### Bug Fixes
+
+* join the endpoint path to the base address once ([4ca98dd](https://github.com/fennr/api_client/commit/4ca98dd5295faf92db69dde10ae7edd14ef3386f))
+* keep saved password when choosing session-only storage ([dcc2555](https://github.com/fennr/api_client/commit/dcc2555712e2a9de377751e9d2c15df89f782163))
+* keep the error message readable ([f482406](https://github.com/fennr/api_client/commit/f482406ffc5f03b936c2aee8d2623df06e971b90))
+* make the access key cache reliable ([bbfae81](https://github.com/fennr/api_client/commit/bbfae81e10223272d76b1126dfc4c091be115866))
+* mask credentials in debug output ([36aed2b](https://github.com/fennr/api_client/commit/36aed2b0fd68d764fa4ae0555f6e5e820c0e61f0))
+* refresh the access key after an unauthorized response ([e723dbe](https://github.com/fennr/api_client/commit/e723dbe1e6f09e36e8fe4cf88f66db8e8288689c))
+
+### Performance Improvements
+
+* cache the parsed config until the file changes ([af52362](https://github.com/fennr/api_client/commit/af5236265316039fe20ed5bdfd3ad290ad2c2410))
+* keep keychain and config I/O off the async executor ([409dfdc](https://github.com/fennr/api_client/commit/409dfdc8d854cd7bc1ba137c65e8e226959f887d))
+
 ## [0.2.1](https://github.com/fennr/api_client/compare/v0.2.0...v0.2.1) (2026-12-10)
 
 ### Bug Fixes

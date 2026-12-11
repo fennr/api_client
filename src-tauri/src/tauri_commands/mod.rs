@@ -1,6 +1,7 @@
-// Tauri генерирует служебные bindings с префиксом `__`; pedantic-предупреждение
-// относится к сгенерированному коду, а не к логике команд.
-#![allow(clippy::used_underscore_binding)]
+#![expect(
+    clippy::used_underscore_binding,
+    reason = "Tauri генерирует bindings с префиксом `__` в разметке атрибута"
+)]
 
 use crate::application::{
     AccessKeyCache, ApiService, ConfigCache, CredentialManager, CredentialStatus, CredinformAuth,
@@ -251,12 +252,13 @@ fn find_source<'a>(config: &'a Config, name: &str) -> Result<&'a Source, String>
 ///
 /// Паникует, если не удаётся инициализировать runtime Tauri.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-// `generate_context!` собирает вложенные замыкания, которые не помещаются
-// в порог nursery-lint'а; это сгенерированный код, а не ручной кадр стека.
-#[allow(clippy::large_stack_frames)]
-// Отказ инициализации Tauri оставляет приложение без окна: падение здесь —
-// единственный осмысленный исход, оно описано в `# Panics`.
-#[allow(clippy::expect_used)]
+// `generate_context!` разворачивается в собственный код, поэтому здесь `allow`:
+// ожидание по сгенерированному коду стало бы хрупким.
+#[allow(clippy::large_stack_frames, reason = "кадр создаёт макрос Tauri")]
+#[expect(
+    clippy::expect_used,
+    reason = "без окна приложение бесполезно, падение описано в `# Panics`"
+)]
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::new())

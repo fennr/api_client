@@ -4,7 +4,8 @@ version = "0.2.2"
 description = "App for work API's"
 authors = ["mr.fenrir@ya.ru"]
 edition = "2021"
-rust-version = "1.77"
+# `#[expect]` с причиной появился в 1.81.
+rust-version = "1.81"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

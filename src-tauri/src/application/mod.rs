@@ -19,8 +19,10 @@ const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 ///
 /// `fetch_access_key` возвращает ошибку, если ключ получить не удалось; причина
 /// уже содержит текст, пригодный для показа пользователю.
-// `#[async_trait]` добавляет `must_use` к уже `must_use`-типу Result.
-#[allow(clippy::double_must_use)]
+#[expect(
+    clippy::double_must_use,
+    reason = "#[async_trait] добавляет must_use поверх уже must_use-типа Result"
+)]
 #[async_trait]
 pub(crate) trait Authorizer: Send + Sync {
     /// Возвращает ключ для заголовка `accessKey` или `None`, если источник без авторизации.
@@ -251,7 +253,7 @@ impl<A: Authorizer> ApiService<A> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used)]
+    #![expect(clippy::expect_used, reason = "проверки в тестах падают осознанно")]
 
     use super::*;
     use serde_json::json;

@@ -124,7 +124,7 @@ pub(crate) struct AuthResponse {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used)]
+    #![expect(clippy::expect_used, reason = "проверки в тестах падают осознанно")]
 
     use super::*;
 

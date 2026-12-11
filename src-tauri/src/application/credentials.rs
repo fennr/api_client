@@ -234,7 +234,7 @@ impl SecretStore for SessionStore {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used)]
+    #![expect(clippy::expect_used, reason = "проверки в тестах падают осознанно")]
 
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};

@@ -85,8 +85,10 @@ pub(crate) struct HttpTransport {
 }
 
 impl Default for HttpTransport {
-    // Сборка клиента с фиксированными таймаутами не может завершиться ошибкой.
-    #[allow(clippy::expect_used)]
+    #[expect(
+        clippy::expect_used,
+        reason = "клиент с фиксированными таймаутами не может не собраться"
+    )]
     fn default() -> Self {
         let client = HttpClient::builder()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -190,7 +192,7 @@ impl HttpTransport {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used)]
+    #![expect(clippy::expect_used, reason = "проверки в тестах падают осознанно")]
 
     use super::*;
     use serde_json::json;

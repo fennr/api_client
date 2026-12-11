@@ -44,5 +44,10 @@ jobs:
       - name: run clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
 
+      - name: build docs
+        run: cargo doc --manifest-path src-tauri/Cargo.toml --no-deps
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
       - name: run tests
         run: cargo test --manifest-path src-tauri/Cargo.toml

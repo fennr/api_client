@@ -51,13 +51,16 @@ pub(crate) struct Resolution {
     pub(crate) warning: Option<String>,
 }
 
-/// Разрешает учётные данные в порядке: сессия → системный keychain → YAML.
-pub(crate) struct CredentialManager {
+/// Хранилище учётных данных приложения: сессия и системный keychain.
+///
+/// Разрешает данные в порядке сессия → keychain → YAML, поэтому введённый на
+/// сессию пароль действует до перезапуска, не вытесняя сохранённый.
+pub(crate) struct CredentialStore {
     keyring: Arc<dyn SecretStore>,
     session: SessionStore,
 }
 
-impl CredentialManager {
+impl CredentialStore {
     pub(crate) fn new(keyring: Arc<dyn SecretStore>) -> Self {
         Self {
             keyring,
@@ -315,8 +318,8 @@ mod tests {
         Arc::new(FakeStore::new(available))
     }
 
-    fn manager(keyring: Arc<FakeStore>) -> CredentialManager {
-        CredentialManager::new(keyring)
+    fn manager(keyring: Arc<FakeStore>) -> CredentialStore {
+        CredentialStore::new(keyring)
     }
 
     #[test]

@@ -9,7 +9,7 @@ mod config;
 mod credentials;
 
 pub(crate) use config::ConfigCache;
-pub(crate) use credentials::{CredentialManager, CredentialStatus, SaveCredentialsResult, Storage};
+pub(crate) use credentials::{CredentialStatus, CredentialStore, SaveCredentialsResult, Storage};
 
 const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 
@@ -205,18 +205,18 @@ impl Authorizer for CredinformAuth {
     }
 }
 
-/// Выполняет запрос к источнику, добавляя access-ключ, если он нужен.
-pub(crate) struct ApiService<A: Authorizer> {
+/// Один вызов API: транспорт плюс источник access-ключа.
+pub(crate) struct ApiCall<A: Authorizer> {
     http: HttpTransport,
     authorizer: A,
 }
 
-impl<A: Authorizer> ApiService<A> {
+impl<A: Authorizer> ApiCall<A> {
     pub(crate) const fn new(http: HttpTransport, authorizer: A) -> Self {
         Self { http, authorizer }
     }
 
-    /// Выполняет запрос и возвращает тело ответа как текст.
+    /// Отправляет запрос и возвращает тело ответа как текст.
     ///
     /// Ответ на 401 повторяется один раз с обновлённым ключом.
     ///
@@ -224,7 +224,7 @@ impl<A: Authorizer> ApiService<A> {
     ///
     /// Возвращает ошибку авторизации, сетевого сбоя, не-2xx статуса или разбора
     /// тела; текст ошибки пригоден для показа пользователю.
-    pub(crate) async fn execute(&self, mut api: ApiConfig) -> Result<String, String> {
+    pub(crate) async fn send(&self, mut api: ApiConfig) -> Result<String, String> {
         let mut retried = false;
 
         loop {
@@ -379,7 +379,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_adds_access_key_header() {
+    async fn send_adds_access_key_header() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(header("accessKey", "secret-key"))
@@ -388,9 +388,9 @@ mod tests {
             .mount(&server)
             .await;
 
-        let service = ApiService::new(HttpTransport::new(), StaticAuth);
+        let call = ApiCall::new(HttpTransport::new(), StaticAuth);
 
-        let result = service.execute(test_api(&server.uri())).await;
+        let result = call.send(test_api(&server.uri())).await;
 
         assert_eq!(result.expect("request succeeds"), "ok");
     }
@@ -413,9 +413,9 @@ mod tests {
 
         let auth = RotatingAuth::new();
         let invalidations = auth.invalidations.clone();
-        let service = ApiService::new(HttpTransport::new(), auth);
+        let call = ApiCall::new(HttpTransport::new(), auth);
 
-        let result = service.execute(test_api(&server.uri())).await;
+        let result = call.send(test_api(&server.uri())).await;
 
         assert_eq!(result.expect("retry succeeds"), "ok");
         assert_eq!(invalidations.load(Ordering::SeqCst), 1);
@@ -432,10 +432,10 @@ mod tests {
 
         let auth = RotatingAuth::new();
         let invalidations = auth.invalidations.clone();
-        let service = ApiService::new(HttpTransport::new(), auth);
+        let call = ApiCall::new(HttpTransport::new(), auth);
 
-        let error = service
-            .execute(test_api(&server.uri()))
+        let error = call
+            .send(test_api(&server.uri()))
             .await
             .expect_err("перебор повторов должен вернуть ошибку");
 
@@ -454,10 +454,9 @@ mod tests {
 
         let auth = RotatingAuth::new();
         let invalidations = auth.invalidations.clone();
-        let service = ApiService::new(HttpTransport::new(), auth);
+        let call = ApiCall::new(HttpTransport::new(), auth);
 
-        service
-            .execute(test_api(&server.uri()))
+        call.send(test_api(&server.uri()))
             .await
             .expect_err("500 must fail");
         assert_eq!(invalidations.load(Ordering::SeqCst), 0);

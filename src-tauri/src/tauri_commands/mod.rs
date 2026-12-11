@@ -4,7 +4,7 @@
 )]
 
 use crate::application::{
-    AccessKeyCache, ApiService, ConfigCache, CredentialManager, CredentialStatus, CredinformAuth,
+    AccessKeyCache, ApiCall, ConfigCache, CredentialStatus, CredentialStore, CredinformAuth,
     NoAuth, SaveCredentialsResult, Storage,
 };
 use crate::domain::{ApiConfig, Config, Credentials, Source};
@@ -18,7 +18,7 @@ use tauri::Manager;
 pub(crate) struct AppState {
     http: HttpTransport,
     config: Arc<ConfigCache>,
-    credentials: Arc<CredentialManager>,
+    credentials: Arc<CredentialStore>,
     access_keys: Arc<AccessKeyCache>,
 }
 
@@ -27,7 +27,7 @@ impl AppState {
         Self {
             http: HttpTransport::new(),
             config: Arc::new(ConfigCache::new()),
-            credentials: Arc::new(CredentialManager::new(Arc::new(KeyringStore::new()))),
+            credentials: Arc::new(CredentialStore::new(Arc::new(KeyringStore::new()))),
             access_keys: Arc::new(AccessKeyCache::new()),
         }
     }
@@ -212,9 +212,9 @@ async fn make_credinform_request(
         loaded.credentials.password,
         state.access_keys.clone(),
     );
-    let service = ApiService::new(http, auth);
+    let call = ApiCall::new(http, auth);
 
-    service.execute(absolute_api(&source_config, api)).await
+    call.send(absolute_api(&source_config, api)).await
 }
 
 #[tauri::command]
@@ -226,9 +226,9 @@ async fn make_request(
 ) -> Result<String, String> {
     let config = load_config_in_background(app, state.inner()).await?;
     let source_config = find_source(&config, &source)?;
-    let service = ApiService::new(state.http.clone(), NoAuth);
+    let call = ApiCall::new(state.http.clone(), NoAuth);
 
-    service.execute(absolute_api(source_config, api)).await
+    call.send(absolute_api(source_config, api)).await
 }
 
 /// Приводит путь эндпоинта к полному адресу источника.

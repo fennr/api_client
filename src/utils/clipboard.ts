@@ -1,7 +1,4 @@
-/**
- * Копирует текст в буфер обмена. Возвращает false, если оба способа недоступны:
- * современный Clipboard API и устаревший execCommand для webview без него.
- */
+/** Копирует текст в буфер обмена; false — если скопировать не удалось. */
 export async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -9,13 +6,12 @@ export async function copyText(text: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // Падаем в запасной вариант ниже.
   }
 
   return copyWithExecCommand(text);
 }
 
-/** Запасной путь копирования через скрытую textarea. */
+/** Копирование для webview без Clipboard API. */
 function copyWithExecCommand(text: string): boolean {
   const area = document.createElement('textarea');
   area.value = text;

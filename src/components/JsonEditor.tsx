@@ -3,9 +3,8 @@ import JSONEditor, { type JSONEditorMode } from 'jsoneditor';
 import type { JsonEditorHandle, JsonEditorProps } from '../types/types';
 
 /**
- * Обёртка над jsoneditor: создаёт редактор один раз, синхронизирует внешние
- * данные и переключает режим без потери содержимого. Рост контейнера
- * (перетаскивание сплита, разворот панели) пробрасывает в Ace.
+ * Обёртка над jsoneditor: одно представление данных, которое переживает
+ * обновление значения, смену режима и изменение высоты панели.
  */
 export const JsonEditor = forwardRef<JsonEditorHandle, JsonEditorProps>(function JsonEditor(
   { data, onChange, options = {}, readOnly = false, mode, autoExpandAll = false, className },

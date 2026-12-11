@@ -17,8 +17,8 @@ const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 ///
 /// # Errors
 ///
-/// `fetch_access_key` возвращает ошибку, если ключ получить не удалось; причина
-/// уже содержит текст, пригодный для показа пользователю.
+/// Ошибка означает, что ключ получить не удалось; её текст пригоден для показа
+/// пользователю.
 // `allow`, а не `expect`: срабатывание линта на коде `#[async_trait]` зависит
 // от версии clippy, и ожидание остаётся невыполненным на другой версии.
 #[allow(
@@ -27,10 +27,10 @@ const ACCESS_KEY_TTL: Duration = Duration::from_secs(600);
 )]
 #[async_trait]
 pub(crate) trait Authorizer: Send + Sync {
-    /// Возвращает ключ для заголовка `accessKey` или `None`, если источник без авторизации.
+    /// Ключ для заголовка `accessKey`; `None` — источник без авторизации.
     async fn fetch_access_key(&self) -> Result<Option<String>, String>;
 
-    /// Забывает текущий ключ, чтобы следующий запрос получил новый.
+    /// Забывает ключ: следующий запрос получит новый.
     fn invalidate(&self) {}
 }
 
@@ -44,7 +44,7 @@ impl Authorizer for NoAuth {
     }
 }
 
-/// Кэш access-ключей, чтобы не вызывать `GetAccessKey` на каждый запрос.
+/// Кэш access-ключей: авторизация не повторяется на каждый запрос.
 pub(crate) struct AccessKeyCache {
     entries: Mutex<HashMap<String, CachedAccessKey>>,
     fetch_lock: tokio::sync::Mutex<()>,
@@ -77,14 +77,13 @@ impl AccessKeyCache {
         }
     }
 
-    /// Захватывает право получить ключ у сервера, чтобы одновременные запросы
-    /// не вызывали авторизацию дважды.
+    /// Не даёт двум запросам проходить авторизацию одновременно.
     async fn lock_fetch(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.fetch_lock.lock().await
     }
 
-    /// Отравленный мьютекс не мешает работе: кэш не держит инвариантов между
-    /// записями, поэтому данные после паники остаются пригодными.
+    /// Паника при работе с кэшем не выводит его из строя: данные безопасны
+    /// после отравления.
     fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, CachedAccessKey>> {
         self.entries.clear_poison();
 
@@ -111,7 +110,6 @@ impl AccessKeyCache {
         let now = Instant::now();
         let mut entries = self.entries();
 
-        // Просроченные записи не должны накапливаться.
         entries.retain(|_, cached| cached.expires_at > now);
         entries.insert(
             key,
@@ -122,7 +120,7 @@ impl AccessKeyCache {
         );
     }
 
-    /// Забывает все ключи: следующий запрос пройдёт авторизацию заново.
+    /// Забывает все ключи.
     pub(crate) fn clear(&self) {
         self.entries().clear();
     }
@@ -133,7 +131,7 @@ impl AccessKeyCache {
     }
 }
 
-/// Авторизация Credinform: получает access-ключ по логину и паролю и кэширует его.
+/// Авторизация Credinform по логину и паролю.
 pub(crate) struct CredinformAuth {
     http: HttpTransport,
     base_url: String,
@@ -143,7 +141,6 @@ pub(crate) struct CredinformAuth {
 }
 
 impl CredinformAuth {
-    /// Собирает авторизатор для источника с базовым адресом и учётными данными.
     pub(crate) const fn new(
         http: HttpTransport,
         base_url: String,
@@ -173,7 +170,7 @@ impl Authorizer for CredinformAuth {
             return Ok(Some(key));
         }
 
-        // Второй запрос ждёт первого и забирает уже полученный ключ.
+        // Пока ждали очередь, ключ мог получить другой запрос.
         let _guard = self.cache.lock_fetch().await;
         if let Some(key) = self.cache.get(&cache_key) {
             return Ok(Some(key));
@@ -218,19 +215,18 @@ impl<A: Authorizer> ApiCall<A> {
         Self { http, authorizer }
     }
 
-    /// Отправляет запрос и возвращает тело ответа как текст.
+    /// Отправляет запрос и возвращает тело ответа.
     ///
     /// Ответ на 401 повторяется один раз с обновлённым ключом.
     ///
     /// # Errors
     ///
-    /// Возвращает ошибку авторизации, сетевого сбоя, не-2xx статуса или разбора
-    /// тела; текст ошибки пригоден для показа пользователю.
+    /// Возвращает текст ошибки, пригодный для показа пользователю.
     pub(crate) async fn send(&self, mut api: ApiConfig) -> Result<String, String> {
         let mut retried = false;
 
         loop {
-            // Ключ приходит от авторизатора, а не из конфига: старый не должен пережить повтор.
+            // Старый ключ не должен пережить повтор.
             api.headers.remove("accessKey");
             if let Some(key) = self.authorizer.fetch_access_key().await? {
                 api.headers.insert("accessKey".to_string(), key);
@@ -242,7 +238,7 @@ impl<A: Authorizer> ApiCall<A> {
                 .await;
 
             match outcome {
-                // Сервер мог отозвать ключ раньше нашего TTL: обновляем и повторяем один раз.
+                // Ключ мог протухнуть раньше нашего TTL.
                 Err(error) if !retried && error.is_unauthorized() => {
                     retried = true;
                     self.authorizer.invalidate();

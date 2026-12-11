@@ -14,7 +14,7 @@ export const useApi = () => {
   }: RequestParams): Promise<string> => {
     setRequestInProgress(true);
     try {
-      // Пустое тело означает запрос без тела: Rust-транспорт не добавляет JSON.
+      // Пустое тело — запрос без тела.
       const bodyJson: unknown = requestBody.trim() ? JSON.parse(requestBody) : null;
       const updatedApi = { ...selectedApi };
 

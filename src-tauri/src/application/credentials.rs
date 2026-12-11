@@ -43,8 +43,7 @@ pub(crate) struct LoadedCredentials {
     pub(crate) origin: CredentialOrigin,
 }
 
-/// Результат поиска учётных данных: сами данные для запроса и сведения
-/// для статуса. Секреты наружу не сериализуются.
+/// Результат поиска: данные для запроса и сведения для статуса.
 pub(crate) struct Resolution {
     pub(crate) credentials: Option<LoadedCredentials>,
     pub(crate) keyring_available: bool,
@@ -53,8 +52,8 @@ pub(crate) struct Resolution {
 
 /// Хранилище учётных данных приложения: сессия и системный keychain.
 ///
-/// Разрешает данные в порядке сессия → keychain → YAML, поэтому введённый на
-/// сессию пароль действует до перезапуска, не вытесняя сохранённый.
+/// Порядок разрешения — сессия → keychain → YAML; введённый на сессию пароль
+/// не вытесняет сохранённый.
 pub(crate) struct CredentialStore {
     keyring: Arc<dyn SecretStore>,
     session: SessionStore,
@@ -80,7 +79,7 @@ impl CredentialStore {
         }
     }
 
-    /// Ищет учётные данные в порядке: сессия, keychain, конфиг.
+    /// Ищет учётные данные источника.
     pub(crate) fn resolve(&self, source: &Source) -> Resolution {
         let keyring_available = self.keyring.available();
         let mut warning = None;
@@ -140,11 +139,11 @@ impl CredentialStore {
         }
     }
 
-    /// Сохраняет учётные данные. При недоступном keychain остаются в памяти
-    /// сессии и возвращается предупреждение.
+    /// Сохраняет учётные данные источника.
     ///
-    /// Сохранение без запоминания не удаляет ранее сохранённый пароль: отказ от
-    /// чекбокса означает «не запоминать этот», а не «забыть прежний».
+    /// Недоступный keychain не мешает: данные остаются на сессию, а в результате
+    /// приходит предупреждение. Сохранение на сессию не удаляет ранее сохранённый
+    /// пароль.
     pub(crate) fn save(
         &self,
         source: &str,
@@ -203,8 +202,7 @@ struct SessionStore {
 }
 
 impl SessionStore {
-    /// Отравленный мьютекс означает потерянные данные сессии: такую ошибку
-    /// пользователь увидит как предупреждение, а не как падение.
+    /// Отравленный мьютекс — это потерянная сессия, а не падение приложения.
     fn guard(&self) -> Result<MutexGuard<'_, HashMap<String, Credentials>>, String> {
         self.entries
             .lock()

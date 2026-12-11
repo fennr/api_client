@@ -16,8 +16,7 @@ pub(crate) struct ApiConfig {
 
 /// Источник API вместе с эндпоинтами.
 ///
-/// Учётные данные читаются из YAML как резервный вариант, но никогда не
-/// сериализуются обратно во фронтенд: он получает источник без секретов.
+/// Учётные данные из YAML не сериализуются во фронтенд.
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct Source {
     pub(crate) name: String,

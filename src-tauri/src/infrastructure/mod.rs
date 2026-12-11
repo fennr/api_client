@@ -15,7 +15,7 @@ pub(crate) use keyring_store::KeyringStore;
 pub(crate) enum TransportError {
     /// Сбой транспорта: соединение, DNS, таймаут.
     Request(reqwest::Error),
-    /// Сервер ответил статусом вне диапазона 2xx; тело сохранено для отчёта.
+    /// Сервер ответил не-2xx статусом.
     Status {
         status: reqwest::StatusCode,
         body: String,
@@ -56,7 +56,7 @@ impl fmt::Display for TransportError {
 }
 
 impl TransportError {
-    /// Сервер отклонил запрос из-за авторизации, а не из-за самого запроса.
+    /// Отказ по авторизации (401).
     pub(crate) fn is_unauthorized(&self) -> bool {
         matches!(self, Self::Status { status, .. } if *status == reqwest::StatusCode::UNAUTHORIZED)
     }
@@ -101,7 +101,6 @@ impl Default for HttpTransport {
 }
 
 impl HttpTransport {
-    /// Клиент с таймаутом соединения и общим таймаутом запроса.
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -124,13 +123,13 @@ impl HttpTransport {
         request
     }
 
-    /// Отправляет POST с JSON-телом и возвращает тело ответа как текст.
+    /// Отправляет POST с JSON-телом и возвращает тело ответа.
     ///
     /// `null` в теле означает запрос без тела.
     ///
     /// # Errors
     ///
-    /// Возвращает ошибку транспорта, не-2xx статуса или чтения тела.
+    /// Ошибка транспорта, не-2xx статуса или чтения тела.
     pub(crate) async fn post_json_value(
         &self,
         url: &str,
@@ -151,8 +150,7 @@ impl HttpTransport {
     ///
     /// # Errors
     ///
-    /// Возвращает ошибку транспорта, не-2xx статуса или разбора тела; для ошибки
-    /// разбора в сообщении указан адрес запроса.
+    /// Ошибка транспорта, не-2xx статуса или разбора тела.
     pub(crate) async fn post_json<TReq, TRes>(
         &self,
         url: &str,
@@ -173,7 +171,6 @@ impl HttpTransport {
         })
     }
 
-    /// Отправляет запрос и отделяет успешное тело от статусной ошибки.
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<String, TransportError> {
         let response = request.send().await.map_err(TransportError::Request)?;
         let status = response.status();

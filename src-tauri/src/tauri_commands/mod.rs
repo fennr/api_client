@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::Manager;
 
-/// Состояние приложения: менеджер учётных данных и кэш access-ключей.
+/// Состояние приложения: конфиг, транспорт, учётные данные и кэш ключей.
 pub(crate) struct AppState {
     http: HttpTransport,
     config: Arc<ConfigCache>,
@@ -79,7 +79,7 @@ fn config_candidates(app: &tauri::AppHandle) -> Vec<PathBuf> {
     candidates
 }
 
-/// Отдаёт конфиг из кэша или с диска, не занимая воркер асинхронного рантайма.
+/// Загружает конфиг вне воркера рантайма.
 async fn load_config_in_background(
     app: tauri::AppHandle,
     state: &AppState,
@@ -117,7 +117,7 @@ async fn get_credential_status(
     let source_config = find_source(&config, &source)?.clone();
     let credentials = state.credentials.clone();
 
-    // Keychain может показать системный диалог: команда не должна ждать его на воркере.
+    // Системный диалог keychain может ждать пользователя.
     tauri::async_runtime::spawn_blocking(move || credentials.status(&source_config))
         .await
         .map_err(|error| format!("credential task failed: {error}"))

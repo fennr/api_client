@@ -59,6 +59,11 @@ impl Default for AccessKeyCache {
 }
 
 impl AccessKeyCache {
+    /// Пустой кэш со стандартным сроком жизни ключа.
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
     /// Кэш с заданным сроком жизни ключа.
     pub(crate) fn with_ttl(ttl: Duration) -> Self {
         Self {

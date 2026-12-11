@@ -54,7 +54,7 @@ impl ApiConfig {
 
 /// Пара логин/пароль для авторизации у источника.
 ///
-/// Намеренно не реализует `Debug`: секрет не должен попадать в логи.
+/// Отладочный вывод скрывает оба значения: секреты не должны попадать в логи.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct Credentials {
     pub(crate) username: String,
@@ -87,6 +87,15 @@ impl std::fmt::Debug for Source {
             .field("username", &REDACTED)
             .field("password", &REDACTED)
             .field("endpoints", &self.endpoints)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("username", &REDACTED)
+            .field("password", &REDACTED)
             .finish()
     }
 }
@@ -223,6 +232,21 @@ mod tests {
         assert!(
             !text.contains("secret-password"),
             "source leaks password: {text}"
+        );
+
+        let credentials = Credentials {
+            username: "secret-user".to_string(),
+            password: "secret-password".to_string(),
+        };
+
+        let text = format!("{credentials:?}");
+        assert!(
+            !text.contains("secret-user"),
+            "credentials leak username: {text}"
+        );
+        assert!(
+            !text.contains("secret-password"),
+            "credentials leak password: {text}"
         );
 
         let request = AuthRequest {

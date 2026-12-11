@@ -72,6 +72,12 @@ impl std::error::Error for TransportError {
     }
 }
 
+/// Сколько ждём установки TCP-соединения.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Сколько ждём ответ целиком, включая тело.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// HTTP-транспорт приложения с общими таймаутами.
 #[derive(Clone, Debug)]
 pub(crate) struct HttpTransport {
@@ -83,8 +89,8 @@ impl Default for HttpTransport {
     #[allow(clippy::expect_used)]
     fn default() -> Self {
         let client = HttpClient::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60))
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
             .build()
             .expect("static HTTP client configuration is valid");
 

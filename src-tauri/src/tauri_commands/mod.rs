@@ -27,7 +27,7 @@ impl AppState {
             http: HttpTransport::new(),
             config: Arc::new(ConfigCache::new()),
             credentials: Arc::new(CredentialManager::new(Arc::new(KeyringStore::new()))),
-            access_keys: Arc::new(AccessKeyCache::default()),
+            access_keys: Arc::new(AccessKeyCache::new()),
         }
     }
 }

@@ -8,12 +8,16 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 /// Отпечаток файла: время изменения и размер.
-type Fingerprint = (Option<SystemTime>, u64);
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    length: u64,
+}
 
 /// Последний разобранный конфиг вместе с отпечатком его файла.
 struct CachedConfig {
     path: PathBuf,
-    fingerprint: Fingerprint,
+    stamp: FileStamp,
     config: Arc<Config>,
 }
 
@@ -36,11 +40,11 @@ impl ConfigCache {
     /// или не разбирается; в сообщении указан путь либо список проверенных путей.
     pub(crate) fn load(&self, candidates: &[PathBuf]) -> Result<Arc<Config>, String> {
         let path = find_existing(candidates)?;
-        let fingerprint = fingerprint(path);
+        let stamp = stamp_of(path);
 
         if let Ok(cached) = self.cached.lock() {
             if let Some(cached) = cached.as_ref() {
-                if cached.path == path && cached.fingerprint == fingerprint {
+                if cached.path == path && cached.stamp == stamp {
                     return Ok(Arc::clone(&cached.config));
                 }
             }
@@ -51,7 +55,7 @@ impl ConfigCache {
         if let Ok(mut cached) = self.cached.lock() {
             *cached = Some(CachedConfig {
                 path: path.to_path_buf(),
-                fingerprint,
+                stamp,
                 config: Arc::clone(&config),
             });
         }
@@ -76,10 +80,17 @@ fn find_existing(candidates: &[PathBuf]) -> Result<&Path, String> {
     )
 }
 
-fn fingerprint(path: &Path) -> Fingerprint {
-    fs::metadata(path).map_or((None, 0), |metadata| {
-        (metadata.modified().ok(), metadata.len())
-    })
+fn stamp_of(path: &Path) -> FileStamp {
+    fs::metadata(path).map_or(
+        FileStamp {
+            modified: None,
+            length: 0,
+        },
+        |metadata| FileStamp {
+            modified: metadata.modified().ok(),
+            length: metadata.len(),
+        },
+    )
 }
 
 fn parse_config_file(path: &Path) -> Result<Config, String> {
